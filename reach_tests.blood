@@ -83,6 +83,6 @@ test "query_reach fails when the binary is missing" {
 
 test "query_reach treats a non-zero child exit as unreached" {
     provide { std.sys.SystemProcess } {
-        assert !(bcrap.query_reach("/bin/false", "whatever")?)
+        assert !(bcrap.query_reach("/usr/bin/false", "whatever")?)
     }
 }
