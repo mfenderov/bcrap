@@ -1,0 +1,246 @@
+priv fn report_result(name: str, file: str, line: u64, complexity: u64, coverage: f64, crap: f64) -> bcrap.FuncResult {
+    bcrap.FuncResult {
+        func_name: name.clone(),
+        file: file.clone(),
+        line: line,
+        complexity: complexity,
+        coverage: coverage,
+        crap: crap
+    }
+}
+
+priv fn report_sample_results() -> Vec<bcrap.FuncResult> {
+    let out: Vec<bcrap.FuncResult> = []
+    out.push(report_result("Run", "main.blood", 58, 6, 0.0, 42.0))
+    out.push(report_result("Parse", "main.blood", 29, 2, 100.0, 2.0))
+    out
+}
+
+priv fn report_crap_results(values: [f64]) -> Vec<bcrap.FuncResult> {
+    let out: Vec<bcrap.FuncResult> = []
+    let i: u64 = 0
+    for v in values {
+        out.push(report_result("f", "f.blood", i + 1, 1, 0.0, v))
+        i += 1
+    }
+    out
+}
+
+test "summarize computes average total and exceeding" {
+    let results = report_crap_results([50.0, 10.0, 1.0])
+    let s = bcrap.summarize(results, 30.0)
+    assert s.total == 3
+    assert s.exceeding == 1
+    assert s.avg > 20.323333 && s.avg < 20.343333
+    let s5 = bcrap.summarize(results, 5.0)
+    assert s5.total == 3
+    assert s5.exceeding == 2
+    let empty: Vec<bcrap.FuncResult> = []
+    let se = bcrap.summarize(empty, 30.0)
+    assert se.avg == 0.0
+    assert se.total == 0
+    assert se.exceeding == 0
+}
+
+test "summarize average is exact for simple values" {
+    let results = report_crap_results([10.0, 20.0])
+    let s = bcrap.summarize(results, 30.0)
+    assert s.avg == 15.0
+    assert s.total == 2
+    assert s.exceeding == 0
+}
+
+test "count_exceeding counts strictly above max" {
+    let results = report_crap_results([50.0, 35.0, 10.0, 5.0])
+    assert bcrap.count_exceeding(results, 50.0) == 0
+    assert bcrap.count_exceeding(results, 30.0) == 2
+    assert bcrap.count_exceeding(results, 10.0) == 2
+    assert bcrap.count_exceeding(results, 1.0) == 4
+    let empty: Vec<bcrap.FuncResult> = []
+    assert bcrap.count_exceeding(empty, 1.0) == 0
+}
+
+test "effective_max defaults to 30" {
+    assert bcrap.effective_max(0.0) == 30.0
+    assert bcrap.effective_max(-5.0) == 30.0
+    assert bcrap.effective_max(12.0) == 12.0
+}
+
+test "fixed formats ties to even" {
+    assert bcrap.fixed(8.125, 1) == "8.1"
+    assert bcrap.fixed(8.25, 1) == "8.2"
+    assert bcrap.fixed(2.5, 0) == "2"
+    assert bcrap.fixed(12.75, 1) == "12.8"
+    assert bcrap.fixed(0.0, 1) == "0.0"
+    assert bcrap.fixed(100.0, 0) == "100"
+    assert bcrap.fixed(42.0, 1) == "42.0"
+    assert bcrap.fixed(12.59197184987001, 1) == "12.6"
+}
+
+test "pad_right left aligns to byte width" {
+    assert bcrap.pad_right("ab", 5) == "ab   "
+    assert bcrap.pad_right("abcdef", 3) == "abcdef"
+    assert bcrap.pad_right("", 6) == "      "
+    assert bcrap.pad_right("abc", 3) == "abc"
+}
+
+test "format_table non-verbose shows only failing rows" {
+    let results = report_sample_results()
+    let s = bcrap.format_table(results, 12.0, false)
+    assert s == "       CRAP     Complexity   Coverage   Function                                 Location\nFAIL   42.0     6            0.0%       Run                                      main.blood:58\n"
+    assert !s.contains("ok")
+    assert !s.contains("Parse")
+}
+
+test "format_table verbose shows all rows" {
+    let results = report_sample_results()
+    let s = bcrap.format_table(results, 12.0, true)
+    assert s == "       CRAP     Complexity   Coverage   Function                                 Location\nFAIL   42.0     6            0.0%       Run                                      main.blood:58\nok     2.0      2            100.0%     Parse                                    main.blood:29\n"
+}
+
+test "format_table max zero omits status column" {
+    let results = report_sample_results()
+    let expected = "CRAP     Complexity   Coverage   Function                                 Location\n42.0     6            0.0%       Run                                      main.blood:58\n2.0      2            100.0%     Parse                                    main.blood:29\n"
+    assert bcrap.format_table(results, 0.0, false) == expected
+    assert bcrap.format_table(results, 0.0, true) == expected
+}
+
+test "format_table returns empty when no rows are emitted" {
+    let results = report_sample_results()
+    assert bcrap.format_table(results, 500.0, false) == ""
+    assert bcrap.format_table(results, 42.0, false) == ""
+    let empty: Vec<bcrap.FuncResult> = []
+    assert bcrap.format_table(empty, 0.0, false) == ""
+    assert bcrap.format_table(empty, 12.0, true) == ""
+}
+
+test "format_report prints No CRAP found for empty results" {
+    let empty: Vec<bcrap.FuncResult> = []
+    assert bcrap.format_report(empty, 12.0, false, false) == "No CRAP found.\n"
+    assert bcrap.format_report(empty, 0.0, true, false) == "No CRAP found.\n"
+}
+
+test "format_report appends summary with threshold" {
+    let results = report_sample_results()
+    let s = bcrap.format_report(results, 12.0, false, false)
+    assert s == "       CRAP     Complexity   Coverage   Function                                 Location\nFAIL   42.0     6            0.0%       Run                                      main.blood:58\n\nAverage CRAP: 22.0 | Functions: 2 | Above 12: 1\n"
+}
+
+test "format_report max zero uses default threshold 30 in summary" {
+    let results = report_sample_results()
+    let s = bcrap.format_report(results, 0.0, false, false)
+    assert s == "CRAP     Complexity   Coverage   Function                                 Location\n42.0     6            0.0%       Run                                      main.blood:58\n2.0      2            100.0%     Parse                                    main.blood:29\n\nAverage CRAP: 22.0 | Functions: 2 | Above 30: 1\n"
+}
+
+test "format_report keeps summary when table has no rows" {
+    let results = report_sample_results()
+    let s = bcrap.format_report(results, 500.0, false, false)
+    assert s == "\nAverage CRAP: 22.0 | Functions: 2 | Above 500: 0\n"
+}
+
+test "format_report json mode delegates to format_json" {
+    let results = report_sample_results()
+    assert bcrap.format_report(results, 12.0, false, true) == bcrap.format_json(results, 12.0)
+    let empty: Vec<bcrap.FuncResult> = []
+    assert bcrap.format_report(empty, 12.0, false, true) == bcrap.format_json(empty, 12.0)
+}
+
+test "format_json matches the expected sample" {
+    let results = report_sample_results()
+    let s = bcrap.format_json(results, 12.0)
+    assert s == "{\n  \"results\": [\n    {\n      \"function\": \"Run\",\n      \"file\": \"main.blood\",\n      \"line\": 58,\n      \"complexity\": 6,\n      \"coverage\": 0,\n      \"crap\": 42,\n      \"fails\": true\n    },\n    {\n      \"function\": \"Parse\",\n      \"file\": \"main.blood\",\n      \"line\": 29,\n      \"complexity\": 2,\n      \"coverage\": 100,\n      \"crap\": 2,\n      \"fails\": false\n    }\n  ],\n  \"summary\": {\n    \"average_crap\": 22,\n    \"total_functions\": 2,\n    \"above_threshold\": 1,\n    \"threshold\": 12\n  }\n}"
+    assert !s.ends_with("\n")
+}
+
+test "format_json max zero uses fails false and threshold 30" {
+    let results = report_sample_results()
+    let s = bcrap.format_json(results, 0.0)
+    assert s == "{\n  \"results\": [\n    {\n      \"function\": \"Run\",\n      \"file\": \"main.blood\",\n      \"line\": 58,\n      \"complexity\": 6,\n      \"coverage\": 0,\n      \"crap\": 42,\n      \"fails\": false\n    },\n    {\n      \"function\": \"Parse\",\n      \"file\": \"main.blood\",\n      \"line\": 29,\n      \"complexity\": 2,\n      \"coverage\": 100,\n      \"crap\": 2,\n      \"fails\": false\n    }\n  ],\n  \"summary\": {\n    \"average_crap\": 22,\n    \"total_functions\": 2,\n    \"above_threshold\": 1,\n    \"threshold\": 30\n  }\n}"
+}
+
+test "format_json empty results renders empty array and zero summary" {
+    let empty: Vec<bcrap.FuncResult> = []
+    let s = bcrap.format_json(empty, 12.0)
+    assert s == "{\n  \"results\": [],\n  \"summary\": {\n    \"average_crap\": 0,\n    \"total_functions\": 0,\n    \"above_threshold\": 0,\n    \"threshold\": 12\n  }\n}"
+}
+
+test "format_json encodes floats in shortest form" {
+    let results: Vec<bcrap.FuncResult> = []
+    results.push(report_result("Float", "f.blood", 7, 3, 33.333333333333336, 8.125))
+    let s = bcrap.format_json(results, 0.0)
+    assert s.contains("\"coverage\": 33.333333333333336")
+    assert s.contains("\"crap\": 8.125")
+    let ints: Vec<bcrap.FuncResult> = []
+    ints.push(report_result("Hundred", "h.blood", 5, 4, 50.0, 100.0))
+    let si = bcrap.format_json(ints, 0.0)
+    assert si.contains("\"coverage\": 50,")
+    assert si.contains("\"crap\": 100,")
+    assert !si.contains("100.0")
+}
+
+test "format_json escapes control and special characters" {
+    let results: Vec<bcrap.FuncResult> = []
+    results.push(report_result("a<b && \"c\"\\d", "f.blood", 1, 1, 0.0, 0.0))
+    let s = bcrap.format_json(results, 0.0)
+    assert s.contains("\"function\": \"a\\u003cb \\u0026\\u0026 \\\"c\\\"\\\\d\"")
+}
+
+test "format_json escapes control characters and preserves unicode" {
+    let results: Vec<bcrap.FuncResult> = []
+    results.push(report_result("a\nb\tc\rd", "f.blood", 1, 1, 0.0, 0.0))
+    let s = bcrap.format_json(results, 0.0)
+    assert s.contains("\"function\": \"a\\nb\\tc\\rd\"")
+    let ctrl = std.text.from_scalar(31)
+    let ctrl_name = "x${ctrl}y"
+    let ctrl_results: Vec<bcrap.FuncResult> = []
+    ctrl_results.push(report_result(ctrl_name, "f.blood", 1, 1, 0.0, 0.0))
+    let sc = bcrap.format_json(ctrl_results, 0.0)
+    assert sc.contains("\"function\": \"x\\u001fy\"")
+    let eacute = std.text.from_scalar(233)
+    let uni_name = "x${eacute}y"
+    let uni_results: Vec<bcrap.FuncResult> = []
+    uni_results.push(report_result(uni_name, "f.blood", 1, 1, 0.0, 0.0))
+    let su = bcrap.format_json(uni_results, 0.0)
+    assert su.contains("\"function\": \"x\u{e9}y\"")
+}
+
+test "format_fail reports exceeding functions" {
+    let results = report_sample_results()
+    assert bcrap.format_fail(results, 12.0) == "\nFAIL: 1 function(s) exceed max CRAP score 12\n"
+    assert bcrap.format_fail(results, 0.0) == ""
+    assert bcrap.format_fail(results, -1.0) == ""
+    assert bcrap.format_fail(results, 500.0) == ""
+    assert bcrap.format_fail(results, 42.0) == ""
+    assert bcrap.format_fail(results, 41.9) == "\nFAIL: 1 function(s) exceed max CRAP score 42\n"
+    let empty: Vec<bcrap.FuncResult> = []
+    assert bcrap.format_fail(empty, 12.0) == ""
+}
+
+test "format_fail rounds max ties to even" {
+    let results = report_sample_results()
+    assert bcrap.format_fail(results, 1.5) == "\nFAIL: 2 function(s) exceed max CRAP score 2\n"
+}
+
+test "pad_right aligns by rune count" {
+    assert bcrap.pad_right("é", 3) == "é  "
+    assert bcrap.pad_right("aé", 4) == "aé  "
+    assert bcrap.pad_right("abc", 2) == "abc"
+}
+
+test "json floats use fixed and exponent notation" {
+    let results: Vec<bcrap.FuncResult> = []
+    results.push(report_result("F", "e.blood", 1, 1, 0.00001, 1.5e16))
+    let out = bcrap.format_json(results, 1.5e21)
+    assert out.contains("\"coverage\": 0.00001")
+    assert out.contains("\"crap\": 15000000000000000")
+    assert out.contains("\"threshold\": 1.5e+21")
+    let out2 = bcrap.format_json(results, 0.00001)
+    assert out2.contains("\"threshold\": 0.00001")
+    let out3 = bcrap.format_json(results, 1.0e20)
+    assert out3.contains("\"threshold\": 100000000000000000000")
+    let out4 = bcrap.format_json(results, 1.0e-7)
+    assert out4.contains("\"threshold\": 1e-7")
+    let out5 = bcrap.format_json(results, 1.0e16)
+    assert out5.contains("\"threshold\": 10000000000000000")
+    assert out5.contains("\"average_crap\": 15000000000000000")
+}

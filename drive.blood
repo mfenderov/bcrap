@@ -1,0 +1,144 @@
+namespace bcrap
+
+pub struct Outcome {
+    pub code: u8
+    pub stdout: str
+    pub stderr: str
+}
+
+pub const VERSION: str = "0.2.0"
+pub const BLOOD_PROGRAM: str = "blood"
+
+priv fn is_skip_dir(name: str) -> bool {
+    if name == "testdata" || name == "vendor" {
+        return true
+    }
+    if name == "." || name == ".." {
+        return false
+    }
+    name.starts_with(".") || name.starts_with("_")
+}
+
+/// Clean a slash path: `.` segments vanish, `..` pops, repeated slashes
+/// collapse, and rooted paths keep their leading `/`.
+priv fn clean_path(path: str) -> str {
+    if path.is_empty() {
+        return ".".clone()
+    }
+    let rooted = path.starts_with("/")
+    let stack: Vec<str> = []
+    for seg in path.split("/") {
+        if seg.is_empty() || seg == "." {
+            continue
+        }
+        if seg == ".." {
+            if stack.len() > 0 && stack[stack.len() - 1] != ".." {
+                let _dropped = stack.pop() ?? ""
+            } else if !rooted {
+                stack.push("..".clone())
+            }
+        } else {
+            stack.push(seg.clone())
+        }
+    }
+    if stack.len() == 0 {
+        return if rooted { "/".clone() } else { ".".clone() }
+    }
+    let out: str = ""
+    if rooted {
+        out.push("/")
+    }
+    for i in 0..stack.len() {
+        if i > 0 {
+            out.push("/")
+        }
+        out.push(stack[i])
+    }
+    out
+}
+
+priv fn join_path(dir: str, name: str) -> str {
+    clean_path("$dir/$name")
+}
+
+priv fn walk_dir(dir: str, mut files: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.sys.Fs.list(dir)?
+    entries.sort_by { a, b => std.text.cmp(a.name, b.name) }
+    for entry in entries {
+        let full = join_path(dir, entry.name)
+        if entry.kind is .Dir {
+            if !is_skip_dir(entry.name) {
+                walk_dir(full, mut files)?
+            }
+        } else if entry.name.ends_with(".blood") {
+            files.push(full)
+        }
+    }
+}
+
+priv fn walk_sources(paths: [str]) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<str> = []
+    for root in paths {
+        let st = std.sys.Fs.stat(root)?
+        if st.kind is .Dir {
+            if !is_skip_dir(base_name(root)) {
+                walk_dir(root, mut files)?
+            }
+        } else if base_name(root).ends_with(".blood") {
+            files.push(root.clone())
+        }
+    }
+    files
+}
+
+priv fn collect_results(opts: Options) -> Vec<FuncResult> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let files = walk_sources(opts.paths)?
+    let stats: Vec<FnStat> = []
+    for file in files {
+        let src = std.sys.Fs.read_text(file)?
+        let found = analyze(src, file)
+        for st in move found {
+            stats.push(st)
+        }
+    }
+    let reaches: Vec<ReachStat> = []
+    let queried: Map<str, bool> = Map.new()
+    for st in stats {
+        if st.symbol.is_empty() || queried.contains(st.symbol) {
+            continue
+        }
+        let reached = query_reach(BLOOD_PROGRAM, st.symbol)?
+        queried.insert(st.symbol.clone(), reached)
+        reaches.push(ReachStat { symbol: st.symbol.clone(), reached })
+    }
+    let results = join_results(stats, reaches)
+    sort_results(mut results)
+    filter_excluded(results, opts.exclude)
+}
+
+pub fn run_options(opts: Options) -> Outcome needs { std.sys.Fs, std.sys.Process } {
+    if opts.show_version {
+        return Outcome { code: 0, stdout: "${VERSION}\n", stderr: "" }
+    }
+    if !opts.reach {
+        return Outcome {
+            code: 2
+            stdout: ""
+            stderr: "error: --reach is required\nusage: bcrap --reach -max 12 ./...\n"
+        }
+    }
+    let analyzed = try {
+        collect_results(opts)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            return Outcome { code: 1, stdout: "", stderr: "error: $path: $kind\n" }
+        },
+        std.Malformed { at } => {
+            return Outcome { code: 1, stdout: "", stderr: "error: malformed input at byte $at\n" }
+        },
+    }
+    let stdout = format_report(analyzed, opts.max, opts.verbose, opts.json)
+    let stderr = format_fail(analyzed, opts.max)
+    let code: u8 = if opts.max > 0.0 && count_exceeding(analyzed, opts.max) > 0 { 1 } else { 0 }
+    Outcome { code, stdout, stderr }
+}

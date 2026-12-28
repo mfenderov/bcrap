@@ -1,0 +1,210 @@
+namespace bcrap
+
+/// Last element of a slash path (the base name).
+pub fn base_name(path: str) -> str {
+    if path.is_empty() {
+        return ".".clone()
+    }
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) == '/' {
+        end -= 1
+    }
+    if end == 0 {
+        return "/".clone()
+    }
+    let start = end
+    while start > 0 && path.byte(start - 1) != '/' {
+        start -= 1
+    }
+    path[start..end].clone()
+}
+
+/// Glob match on a slash path: `*` matches any run of non-`/` bytes,
+/// `?` one non-`/` rune, `[...]` a rune class, and `\` escapes. Malformed
+/// patterns return false.
+pub fn glob_match(pattern: str, name: str) -> bool {
+    match_here(pattern, 0, name, 0)
+}
+
+priv fn match_here(pattern: str, pi: u64, name: str, ni: u64) -> bool {
+    if pi >= pattern.len() {
+        return ni >= name.len()
+    }
+    let p = pattern.byte(pi)
+    if p == '*' {
+        let next = pi
+        while next < pattern.len() && pattern.byte(next) == '*' {
+            next += 1
+        }
+        let k = ni
+        while k <= name.len() {
+            if match_here(pattern, next, name, k) {
+                return true
+            }
+            if k < name.len() && name.byte(k) == '/' {
+                break
+            }
+            k += 1
+        }
+        return false
+    }
+    if ni >= name.len() {
+        return false
+    }
+    if p == '?' {
+        if name.byte(ni) == '/' {
+            return false
+        }
+        let width = rune_width(name, ni)
+        return match_here(pattern, pi + 1, name, ni + width)
+    }
+    if p == '[' {
+        // A character class matches the next rune; it may match `/`.
+        let decoded = decode_rune(name, ni)
+        let class = match_class(pattern, pi + 1, decoded.0)
+        return match class {
+            .Some(next) => match_here(pattern, next, name, ni + decoded.1),
+            .None => false,
+        }
+    }
+    if p == '\\' {
+        if pi + 1 >= pattern.len() {
+            return false
+        }
+        let lit = pattern.byte(pi + 1)
+        if lit != name.byte(ni) {
+            return false
+        }
+        return match_here(pattern, pi + 2, name, ni + 1)
+    }
+    if p != name.byte(ni) {
+        return false
+    }
+    match_here(pattern, pi + 1, name, ni + 1)
+}
+
+/// Match `c` against the class starting at `pi` (just after `[`).
+/// Returns the index after the closing `]`, or None on mismatch or bad pattern.
+priv fn match_class(pattern: str, pi: u64, c: u32) -> Option<u64> {
+    let i = pi
+    let negate = false
+    if i < pattern.len() && pattern.byte(i) == '^' {
+        negate = true
+        i += 1
+    }
+    let matched = false
+    let count: u64 = 0
+    while true {
+        if i >= pattern.len() {
+            return .None
+        }
+        if pattern.byte(i) == ']' && count > 0 {
+            i += 1
+            break
+        }
+        let lo_pair = match class_char(pattern, i) {
+            .Some(pair) => pair,
+            .None => { return .None }
+        }
+        let lo = lo_pair.0
+        i = lo_pair.1
+        let hi = lo
+        if i < pattern.len() && pattern.byte(i) == '-' {
+            let hi_pair = match class_char(pattern, i + 1) {
+                .Some(pair) => pair,
+                .None => { return .None }
+            }
+            hi = hi_pair.0
+            i = hi_pair.1
+        }
+        if lo <= c && c <= hi {
+            matched = true
+        }
+        count += 1
+    }
+    if matched != negate {
+        return .Some(i)
+    }
+    .None
+}
+
+/// One class character (optional `\` escape), rejected when it is empty,
+/// `-`, `]`, invalid UTF-8, or leaves nothing after it in the pattern.
+priv fn class_char(pattern: str, i: u64) -> Option<(u32, u64)> {
+    if i >= pattern.len() {
+        return .None
+    }
+    let first = pattern.byte(i)
+    if first == '-' || first == ']' {
+        return .None
+    }
+    let at = i
+    if first == '\\' {
+        at = i + 1
+        if at >= pattern.len() {
+            return .None
+        }
+    }
+    let decoded = decode_rune(pattern, at)
+    if decoded.0 == 0xFFFD && decoded.1 == 1 {
+        return .None
+    }
+    let next = at + decoded.1
+    if next >= pattern.len() {
+        return .None
+    }
+    .Some((decoded.0, next))
+}
+
+/// UTF-8 decoding: invalid bytes answer U+FFFD with width 1.
+priv fn decode_rune(s: str, i: u64) -> (u32, u64) {
+    let n = s.len()
+    let b0 = s.byte(i)
+    if b0 < 0x80 {
+        return (b0.to_u32(), 1)
+    }
+    if b0 < 0xC2 || b0 > 0xF4 {
+        return (0xFFFD, 1)
+    }
+    if b0 < 0xE0 {
+        if i + 1 < n && cont(s.byte(i + 1)) {
+            let c = ((b0 - 0xC0).to_u32() << 6) | (s.byte(i + 1) - 0x80).to_u32()
+            return (c, 2)
+        }
+        return (0xFFFD, 1)
+    }
+    if b0 < 0xF0 {
+        if i + 2 < n && cont(s.byte(i + 1)) && cont(s.byte(i + 2)) {
+            let b1 = s.byte(i + 1)
+            if (b0 == 0xE0 && b1 < 0xA0) || (b0 == 0xED && b1 >= 0xA0) {
+                return (0xFFFD, 1)
+            }
+            let c = ((b0 - 0xE0).to_u32() << 12)
+                | ((b1 - 0x80).to_u32() << 6)
+                | (s.byte(i + 2) - 0x80).to_u32()
+            return (c, 3)
+        }
+        return (0xFFFD, 1)
+    }
+    if i + 3 < n && cont(s.byte(i + 1)) && cont(s.byte(i + 2)) && cont(s.byte(i + 3)) {
+        let b1 = s.byte(i + 1)
+        if (b0 == 0xF0 && b1 < 0x90) || (b0 == 0xF4 && b1 >= 0x90) {
+            return (0xFFFD, 1)
+        }
+        let c = ((b0 - 0xF0).to_u32() << 18)
+            | ((b1 - 0x80).to_u32() << 12)
+            | ((s.byte(i + 2) - 0x80).to_u32() << 6)
+            | (s.byte(i + 3) - 0x80).to_u32()
+        return (c, 4)
+    }
+    (0xFFFD, 1)
+}
+
+priv fn cont(b: u8) -> bool {
+    b >= 0x80 && b < 0xC0
+}
+
+/// Width in bytes of the UTF-8 sequence at `i` (invalid byte counts as 1).
+priv fn rune_width(s: str, i: u64) -> u64 {
+    decode_rune(s, i).1
+}

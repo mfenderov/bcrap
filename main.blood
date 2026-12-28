@@ -1,0 +1,23 @@
+namespace bcrap
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } {
+    let args = std.os.args()
+    let opts = try {
+        parse_args(args)?
+    } catch {
+        FlagError { message } => {
+            let code: u8 = if message == "flag: help requested" { 0 } else { 2 }
+            let lead: str = if code == 0 { "" } else { "$message\n" }
+            std.sys.Stdio.write_err_bytes("${lead}usage: bcrap --reach -max 12 ./...\n") catch { _ => () }
+            return code
+        },
+    }
+    let out = run_options(opts)
+    if !out.stdout.is_empty() {
+        std.sys.Stdio.write_out(out.stdout) catch { _ => () }
+    }
+    if !out.stderr.is_empty() {
+        std.sys.Stdio.write_err_bytes(out.stderr) catch { _ => () }
+    }
+    out.code
+}

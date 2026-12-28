@@ -1,0 +1,203 @@
+namespace bcrap
+
+pub struct Options {
+    pub reach: bool
+    pub max: f64
+    pub verbose: bool
+    pub json: bool
+    pub show_version: bool
+    pub exclude: Vec<str>
+    pub paths: Vec<str>
+}
+
+pub struct FlagError {
+    pub message: str
+}
+
+impl std.Show for FlagError {
+    fn show(x: Self, mut s: str) {
+        s.push(x.message)
+    }
+}
+
+/// Parse command-line arguments (without the program name).
+pub fn parse_args(args: [str]) -> Options fails { FlagError } {
+    let opts = Options {
+        reach: false,
+        max: 0.0,
+        verbose: false,
+        json: false,
+        show_version: false,
+        exclude: [],
+        paths: [],
+    }
+    let i: u64 = 0
+    let pos_start = args.len()
+    let stopped = false
+    while i < args.len() && !stopped {
+        let arg = args[i]
+        if arg == "--" {
+            pos_start = i + 1
+            stopped = true
+        } else if arg.len() < 2 || arg.byte(0) != '-' {
+            pos_start = i
+            stopped = true
+        } else {
+            i = parse_flag(args, i, mut opts)?
+            i += 1
+        }
+    }
+    opts.paths = build_paths(args, pos_start)
+    opts
+}
+
+priv fn parse_flag(args: [str], i: u64, mut opts: Options) -> u64 fails { FlagError } {
+    let name_part = flag_name_part(args[i])?
+    let (name, inline) = split_name(name_part)
+    match name {
+        "reach" => {
+            opts.reach = bool_value(name, inline)?
+            i
+        }
+        "max" => {
+            let (value, next) = take_value(args, i, name, inline)?
+            opts.max = parse_max(value)?
+            next
+        }
+        "v" => {
+            opts.verbose = bool_value(name, inline)?
+            i
+        }
+        "json" => {
+            opts.json = bool_value(name, inline)?
+            i
+        }
+        "version" => {
+            opts.show_version = bool_value(name, inline)?
+            i
+        }
+        "exclude" => {
+            let (value, next) = take_value(args, i, name, inline)?
+            opts.exclude.push(value)
+            next
+        }
+        "h" | "help" => fail FlagError { message: "flag: help requested" },
+        _ => fail FlagError { message: "flag provided but not defined: -$name" },
+    }
+}
+
+/// Strip one or two leading dashes and reject malformed flag syntax.
+priv fn flag_name_part(arg: str) -> str fails { FlagError } {
+    let start: u64 = 1
+    if arg.byte(1) == '-' {
+        start = 2
+    }
+    let name = arg[start..].clone()
+    if name.is_empty() || name.starts_with("-") || name.starts_with("=") {
+        fail FlagError { message: "bad flag syntax: $arg" }
+    }
+    name
+}
+
+/// Split a flag name from its optional inline `=value` at the first `=`.
+priv fn split_name(part: str) -> (str, Option<str>) {
+    let i: u64 = 0
+    while i < part.len() {
+        if part.byte(i) == '=' {
+            let name = part[0..i].clone()
+            let value = part[i + 1..].clone()
+            return (name, .Some(value))
+        }
+        i += 1
+    }
+    (part.clone(), .None)
+}
+
+/// Inline value wins; otherwise consume the next argument.
+priv fn take_value(args: [str], i: u64, name: str, inline: Option<str>) -> (str, u64) fails { FlagError } {
+    match inline {
+        .Some(value) => (value.clone(), i),
+        .None => {
+            if i + 1 >= args.len() {
+                fail FlagError { message: "flag needs an argument: -$name" }
+            }
+            (args[i + 1].clone(), i + 1)
+        }
+    }
+}
+
+priv fn parse_max(value: str) -> f64 fails { FlagError } {
+    let parsed = std.num.parse_f64(value) catch {
+        _ => fail FlagError { message: "invalid value \"$value\" for flag -max: parse error" }
+    }
+    // Overflow like 1e309 must fail like any other bad flag value, while
+    // literal inf/nan spellings are accepted; only reject infinity produced
+    // from a numeric-only token.
+    if std.text.show(parsed).ends_with("inf") && !has_inf_letters(value) {
+        fail FlagError { message: "invalid value \"$value\" for flag -max: value out of range" }
+    }
+    parsed
+}
+
+priv fn has_inf_letters(value: str) -> bool {
+    let i: u64 = 0
+    while i < value.len() {
+        let b = value.byte(i)
+        if b == 'i' || b == 'I' {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+priv fn bool_value(name: str, inline: Option<str>) -> bool fails { FlagError } {
+    match inline {
+        .None => true,
+        .Some(value) => match parse_go_bool(value) {
+            .Some(flag) => flag,
+            .None => fail FlagError {
+                message: "invalid boolean value \"$value\" for -$name: parse error"
+            },
+        },
+    }
+}
+
+/// Accepted boolean literals.
+priv fn parse_go_bool(value: str) -> Option<bool> {
+    if value == "1" || value == "t" || value == "T"
+        || value == "true" || value == "TRUE" || value == "True" {
+        return .Some(true)
+    }
+    if value == "0" || value == "f" || value == "F"
+        || value == "false" || value == "FALSE" || value == "False" {
+        return .Some(false)
+    }
+    .None
+}
+
+priv fn build_paths(args: [str], pos_start: u64) -> Vec<str> {
+    let paths: Vec<str> = []
+    if pos_start >= args.len() {
+        paths.push(".".clone())
+        return paths
+    }
+    let i = pos_start
+    while i < args.len() {
+        paths.push(path_entry(args[i]))
+        i += 1
+    }
+    paths
+}
+
+/// Drop one trailing `/...`; an empty result defaults to `.`.
+priv fn path_entry(path: str) -> str {
+    let trimmed = path.clone()
+    if path.ends_with("/...") {
+        trimmed = path[0..path.len() - 4].clone()
+    }
+    if trimmed.is_empty() {
+        return ".".clone()
+    }
+    trimmed
+}

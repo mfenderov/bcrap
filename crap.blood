@@ -1,0 +1,116 @@
+namespace bcrap
+
+pub struct ReachStat {
+    pub symbol: str
+    pub reached: bool
+}
+
+pub struct FuncResult {
+    pub func_name: str
+    pub file: str
+    pub line: u64
+    pub complexity: u64
+    pub coverage: f64
+    pub crap: f64
+}
+
+/// CRAP score: comp^2 * (1 - coverage/100)^3 + comp.
+pub fn crap_score(complexity: u64, coverage_pct: f64) -> f64 {
+    let comp: f64 = complexity.to_f64()
+    let uncov: f64 = 1.0 - coverage_pct / 100.0
+    let uncov_cubed = uncov * uncov * uncov
+    comp * comp * uncov_cubed + comp
+}
+
+/// Attach test-reach coverage (100% reached, 0% not) and the CRAP score.
+/// A symbol is looked up by its exact name; a function with an empty symbol
+/// (layers, traits) is treated as not reached.
+pub fn join_results(stats: [FnStat], reach: [ReachStat]) -> Vec<FuncResult> {
+    let reached_by_symbol: Map<str, bool> = Map.new()
+    for r in reach {
+        if !reached_by_symbol.contains(r.symbol) {
+            reached_by_symbol.insert(r.symbol.clone(), r.reached)
+        }
+    }
+    let results: Vec<FuncResult> = []
+    for st in stats {
+        let reached = false
+        if !st.symbol.is_empty() {
+            reached = reached_by_symbol.lookup(st.symbol) ?? false
+        }
+        let cov: f64 = if reached { 100.0 } else { 0.0 }
+        results.push(FuncResult {
+            func_name: st.func_name.clone(),
+            file: st.file.clone(),
+            line: st.start_line,
+            complexity: st.complexity,
+            coverage: cov,
+            crap: crap_score(st.complexity, cov),
+        })
+    }
+    results
+}
+
+/// Drop results whose file or base name matches any exclude glob.
+pub fn filter_excluded(results: [FuncResult], exclude: [str]) -> Vec<FuncResult> {
+    let kept: Vec<FuncResult> = []
+    for r in results {
+        if !is_excluded(r.file, exclude) {
+            kept.push(copy_result(r))
+        }
+    }
+    kept
+}
+
+/// Sort by CRAP descending, then file, line, func_name ascending.
+/// Ties are fully ordered so the output is deterministic.
+pub fn sort_results(mut results: Vec<FuncResult>) {
+    results.sort_by { a, b => compare_results(a, b) }
+}
+
+priv fn is_excluded(file: str, patterns: [str]) -> bool {
+    let base = base_name(file)
+    for pattern in patterns {
+        if glob_match(pattern, file) || glob_match(pattern, base) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn copy_result(r: FuncResult) -> FuncResult {
+    FuncResult {
+        func_name: r.func_name.clone(),
+        file: r.file.clone(),
+        line: r.line,
+        complexity: r.complexity,
+        coverage: r.coverage,
+        crap: r.crap,
+    }
+}
+
+priv fn compare_crap_desc(a: f64, b: f64) -> Ordering {
+    if a > b {
+        .Less
+    } else if a < b {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+priv fn compare_results(a: FuncResult, b: FuncResult) -> Ordering {
+    let crap_order = compare_crap_desc(a.crap, b.crap)
+    if crap_order != .Equal {
+        return crap_order
+    }
+    let file_order = std.text.cmp(a.file, b.file)
+    if file_order != .Equal {
+        return file_order
+    }
+    let line_order = a.line.cmp(b.line)
+    if line_order != .Equal {
+        return line_order
+    }
+    std.text.cmp(a.func_name, b.func_name)
+}

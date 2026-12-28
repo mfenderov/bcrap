@@ -1,0 +1,185 @@
+priv fn args_error_of(args: [str]) -> str {
+    try {
+        let _ = bcrap.parse_args(args)?
+        "no-error".clone()
+    } catch {
+        bcrap.FlagError { message } => message.clone()
+    }
+}
+
+priv fn args_expect_error(args: [str], expected: str) {
+    assert args_error_of(args) == expected
+}
+
+test "parse_args defaults" {
+    let args: Vec<str> = []
+    let opts = bcrap.parse_args(args)?
+    assert !opts.reach
+    assert opts.max == 0.0
+    assert !opts.verbose
+    assert !opts.json
+    assert !opts.show_version
+    assert opts.exclude.len() == 0
+    assert opts.paths.len() == 1
+    assert opts.paths[0] == "."
+}
+
+test "parse_args combined flags" {
+    let args: Vec<str> = [
+        "--reach",
+        "-max",
+        "12",
+        "-v",
+        "-json",
+        "-version",
+        "-exclude",
+        "*_tests.blood",
+        "-exclude",
+        "*_mock.blood",
+        "./...",
+    ]
+    let opts = bcrap.parse_args(args)?
+    assert opts.reach
+    assert opts.max == 12.0
+    assert opts.verbose
+    assert opts.json
+    assert opts.show_version
+    assert opts.exclude.len() == 2
+    assert opts.exclude[0] == "*_tests.blood"
+    assert opts.exclude[1] == "*_mock.blood"
+    assert opts.paths.len() == 1
+    assert opts.paths[0] == "."
+}
+
+test "parse_args long names and inline values" {
+    let args: Vec<str> = ["--reach=false", "-max=12.5", "-v=false", "--json=true"]
+    let opts = bcrap.parse_args(args)?
+    assert !opts.reach
+    assert opts.max == 12.5
+    assert !opts.verbose
+    assert opts.json
+    assert opts.paths.len() == 1
+    assert opts.paths[0] == "."
+}
+
+test "parse_args strips trailing slash-dots suffixes from paths" {
+    let args: Vec<str> = ["-reach", "./...", "pkg/...", "./..."]
+    let opts = bcrap.parse_args(args)?
+    assert opts.paths.len() == 3
+    assert opts.paths[0] == "."
+    assert opts.paths[1] == "pkg"
+    assert opts.paths[2] == "."
+}
+
+test "parse_args treats /... only as an exact suffix" {
+    let args: Vec<str> = ["foo/.../x", "...", "/..."]
+    let opts = bcrap.parse_args(args)?
+    assert opts.paths.len() == 3
+    assert opts.paths[0] == "foo/.../x"
+    assert opts.paths[1] == "..."
+    assert opts.paths[2] == "."
+}
+
+test "parse_args stops at the first positional" {
+    let args: Vec<str> = ["-reach", "src", "-max", "12", "--", "-v"]
+    let opts = bcrap.parse_args(args)?
+    assert opts.reach
+    assert opts.max == 0.0
+    assert !opts.verbose
+    assert opts.paths.len() == 5
+    assert opts.paths[0] == "src"
+    assert opts.paths[1] == "-max"
+    assert opts.paths[2] == "12"
+    assert opts.paths[3] == "--"
+    assert opts.paths[4] == "-v"
+}
+
+test "parse_args double dash ends flags" {
+    let args: Vec<str> = ["-v", "--", "-reach", "src"]
+    let opts = bcrap.parse_args(args)?
+    assert opts.verbose
+    assert !opts.reach
+    assert opts.paths.len() == 2
+    assert opts.paths[0] == "-reach"
+    assert opts.paths[1] == "src"
+}
+
+test "parse_args single dash is positional" {
+    let args: Vec<str> = ["-"]
+    let opts = bcrap.parse_args(args)?
+    assert opts.paths.len() == 1
+    assert opts.paths[0] == "-"
+}
+
+test "parse_args negative max value is accepted" {
+    let args: Vec<str> = ["-max", "-3"]
+    let opts = bcrap.parse_args(args)?
+    assert opts.max == -3.0
+}
+
+test "parse_args bool flags do not consume the next argument" {
+    let args: Vec<str> = ["-reach", "true"]
+    let opts = bcrap.parse_args(args)?
+    assert opts.reach
+    assert opts.paths.len() == 1
+    assert opts.paths[0] == "true"
+}
+
+test "parse_args bool true and false spellings" {
+    let trues: Vec<str> = ["1", "t", "T", "true", "TRUE", "True"]
+    for s in trues {
+        let args: Vec<str> = ["-reach=$s"]
+        let opts = bcrap.parse_args(args)?
+        assert opts.reach
+    }
+    let falses: Vec<str> = ["0", "f", "F", "false", "FALSE", "False"]
+    for s in falses {
+        let args: Vec<str> = ["-reach=$s"]
+        let opts = bcrap.parse_args(args)?
+        assert !opts.reach
+    }
+}
+
+test "parse_args repeated flags last wins and exclude appends" {
+    let args: Vec<str> = ["-max", "10", "-max=20", "-reach", "-reach=false", "-exclude", "a", "-exclude", "b"]
+    let opts = bcrap.parse_args(args)?
+    assert opts.max == 20.0
+    assert !opts.reach
+    assert opts.exclude.len() == 2
+    assert opts.exclude[0] == "a" && opts.exclude[1] == "b"
+}
+
+test "parse_args rejects unknown flags" {
+    args_expect_error(["-c", "coverage.out"], "flag provided but not defined: -c")
+    args_expect_error(["-bogus"], "flag provided but not defined: -bogus")
+    args_expect_error(["--nope=1"], "flag provided but not defined: -nope")
+}
+
+test "parse_args rejects missing values" {
+    args_expect_error(["-max"], "flag needs an argument: -max")
+    args_expect_error(["-exclude"], "flag needs an argument: -exclude")
+}
+
+test "parse_args rejects malformed flag syntax" {
+    args_expect_error(["---x"], "bad flag syntax: ---x")
+    args_expect_error(["-=1"], "bad flag syntax: -=1")
+}
+
+test "parse_args rejects invalid values" {
+    args_expect_error(["-max", "abc"], "invalid value \"abc\" for flag -max: parse error")
+    args_expect_error(["-reach=maybe"], "invalid boolean value \"maybe\" for -reach: parse error")
+}
+
+test "parse_args help flags request help" {
+    args_expect_error(["-h"], "flag: help requested")
+    args_expect_error(["--help"], "flag: help requested")
+    let args: Vec<str> = ["a", "-h"]
+    let opts = bcrap.parse_args(args)?
+    assert opts.paths.len() == 2
+    assert opts.paths[0] == "a" && opts.paths[1] == "-h"
+}
+
+test "parse_args rejects float overflow in -max" {
+    let args: Vec<str> = ["-max", "1e309"]
+    args_expect_error(args, "invalid value \"1e309\" for flag -max: value out of range")
+}

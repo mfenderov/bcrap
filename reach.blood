@@ -1,0 +1,59 @@
+namespace bcrap
+
+/// Number of tests listed by `blood test --list` output: parses the LAST
+/// occurrence of `listed=<N>` (the summary footer) and returns N (0 if absent/unparsable).
+pub fn listed_count(output: str) -> u64 {
+    match last_listed_marker(output) {
+        .Some(at) => count_after_marker(output, at),
+        .None => 0,
+    }
+}
+
+/// True when at least one Blood test reaches `symbol`. Runs
+/// `blood test --list <symbol>` with `program` (e.g. "blood") in the current
+/// directory and counts the listed tests. A spawn failure (missing binary,
+/// etc.) fails with the IoError; a non-zero child exit is not an error.
+pub fn query_reach(program: str, symbol: str) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    std.sys.arg(mut cmd, "test")
+    std.sys.arg(mut cmd, "--list")
+    std.sys.arg(mut cmd, symbol)
+    let output = std.sys.Process.run_status(cmd)?
+    listed_count(output.stdout) > 0
+}
+
+/// Byte offset of the last `listed=` marker that starts a token.
+priv fn last_listed_marker(output: str) -> Option<u64> {
+    let last: Option<u64> = .None
+    let from: u64 = 0
+    while from < output.len() {
+        let found = std.text.find_byte_in(output, from, output.len(), 'l')
+        if found == output.len() {
+            break
+        }
+        if is_listed_marker(output, found) {
+            last = .Some(found)
+        }
+        from = found + 1
+    }
+    last
+}
+
+priv fn is_listed_marker(output: str, at: u64) -> bool {
+    if at > 0 && !std.text.is_ascii_space(output.byte(at - 1)) {
+        return false
+    }
+    std.text.matches_at(output, at, "listed=")
+}
+
+priv fn count_after_marker(output: str, at: u64) -> u64 {
+    let start = at + 7
+    let end = start
+    while end < output.len() && std.text.is_ascii_digit(output.byte(end)) {
+        end += 1
+    }
+    if end == start {
+        return 0
+    }
+    std.num.parse_u64(output[start..end]) ?? 0
+}

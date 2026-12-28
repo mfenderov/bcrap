@@ -1,0 +1,88 @@
+test "listed_count parses the summary footer" {
+    let ok_line = "query-v2 test scope=reaching\nfoo (depth 1, TransitiveDef)\nok listed=1 picked=1 executed=0 passed=0 failed=0 skipped=0 refused=0\n"
+    assert bcrap.listed_count(ok_line) == 1
+    let refused = "refused bcrap.nope: unknown test target\nlisted=0 picked=0 executed=0 passed=0 failed=0 skipped=0 refused=1\n"
+    assert bcrap.listed_count(refused) == 0
+    assert bcrap.listed_count("listed=15 picked=15 executed=0 passed=0 failed=0 skipped=0 refused=0") == 15
+}
+
+test "listed_count returns zero when the marker is absent or unparsable" {
+    assert bcrap.listed_count("") == 0
+    assert bcrap.listed_count("query-v2 test scope=reaching\nfoo (depth 1, TransitiveDef)\n") == 0
+    assert bcrap.listed_count("listed=") == 0
+    assert bcrap.listed_count("listed= picked=0") == 0
+    assert bcrap.listed_count("listed=abc") == 0
+    assert bcrap.listed_count("listed=99999999999999999999999999999999999999999999") == 0
+    assert bcrap.listed_count("listed=9\nlisted=") == 0
+    assert bcrap.listed_count("listed=9\nlisted=abc") == 0
+    assert bcrap.listed_count("listed=9\nlisted=99999999999999999999999999") == 0
+}
+
+test "listed_count stops at the first non-digit" {
+    assert bcrap.listed_count("listed=12abc") == 12
+    assert bcrap.listed_count("listed=12abc listed=3") == 3
+    assert bcrap.listed_count("foo listed=12 picked=12") == 12
+    assert bcrap.listed_count("foo\nlisted=0007 picked=7\n") == 7
+    assert bcrap.listed_count("listed=0") == 0
+}
+
+test "listed_count uses the last listed marker" {
+    let with_name = "test named listed=9 (depth 1)\nok listed=3 picked=3\n"
+    assert bcrap.listed_count(with_name) == 3
+    assert bcrap.listed_count("listed=9\nlisted=0\n") == 0
+    assert bcrap.listed_count("listed=99999999999999999999999999\nlisted=4 picked=4\n") == 4
+    assert bcrap.listed_count("listed=3 listed=9") == 9
+}
+
+test "listed_count accepts markers at the start or after whitespace" {
+    assert bcrap.listed_count("listed=1") == 1
+    assert bcrap.listed_count("\tlisted=2\n") == 2
+    assert bcrap.listed_count("line\nlisted=3 picked=3") == 3
+    assert bcrap.listed_count("line\r\nlisted=4\r\n") == 4
+    assert bcrap.listed_count("x\rlisted=5") == 5
+    assert bcrap.listed_count("  listed=6") == 6
+}
+
+test "listed_count ignores markers inside words" {
+    assert bcrap.listed_count("unlisted=7") == 0
+    assert bcrap.listed_count("unlisted=7\nlisted=2\n") == 2
+    assert bcrap.listed_count("prefixlisted=5") == 0
+    assert bcrap.listed_count("(listed=7)") == 0
+    assert bcrap.listed_count("xlisted=7 listed=1") == 1
+}
+
+test "query_reach returns false when the process lists no tests" {
+    provide { std.sys.Process.Test } {
+        assert !(bcrap.query_reach("blood", "whatever")?)
+    }
+}
+
+test "query_reach propagates a spawn failure under the test process" {
+    provide { std.sys.Process.Test } {
+        let failed = try {
+            let _ = bcrap.query_reach("", "whatever")?
+            false
+        } catch {
+            std.sys.IoError { .. } => true,
+        }
+        assert failed
+    }
+}
+
+test "query_reach fails when the binary is missing" {
+    provide { std.sys.SystemProcess } {
+        let failed = try {
+            let _ = bcrap.query_reach("/nonexistent/blood-xyz", "whatever")?
+            false
+        } catch {
+            std.sys.IoError { .. } => true,
+        }
+        assert failed
+    }
+}
+
+test "query_reach treats a non-zero child exit as unreached" {
+    provide { std.sys.SystemProcess } {
+        assert !(bcrap.query_reach("/bin/false", "whatever")?)
+    }
+}

@@ -1,0 +1,150 @@
+namespace bcrap
+
+priv fn options_for(reach: bool, max: f64, json: bool, exclude: Vec<str>, paths: Vec<str>) -> Options {
+    Options {
+        reach
+        max
+        verbose: false
+        json
+        show_version: false
+        exclude: exclude.clone()
+        paths: paths.clone()
+    }
+}
+
+priv fn write_fixture() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("src")?
+    std.sys.write_text("src/a.blood", "namespace src.a\n\nfn simple() {}\n\nfn branch(x: u64) -> u64 {\n    if x > 0 {\n        1\n    } else {\n        2\n    }\n}\n\ntest \"ignored by bcrap\" {\n    if true {\n        assert 1 == 1\n    }\n}\n")?
+    std.sys.write_text("src/b.blood", "namespace src.b\n\nfn ops(a: bool, b: bool) -> bool {\n    a && b\n}\n")?
+}
+
+test "version flag prints version and exits 0" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let opts = Options {
+            reach: false
+            max: 0.0
+            verbose: false
+            json: false
+            show_version: true
+            exclude: []
+            paths: ["."]
+        }
+        let out = run_options(opts)
+        assert out.code == 0
+        assert out.stdout == "0.2.0\n"
+        assert out.stderr == ""
+    }
+}
+
+test "missing --reach prints usage and exits 2" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let paths: Vec<str> = ["."]
+        let out = run_options(options_for(false, 0.0, false, [], paths))
+        assert out.code == 2
+        assert out.stdout == ""
+        assert out.stderr == "error: --reach is required\nusage: bcrap --reach -max 12 ./...\n"
+    }
+}
+
+test "missing path is exit 1 with error line" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let paths: Vec<str> = ["nope"]
+        let out = run_options(options_for(true, 0.0, false, [], paths))
+        assert out.code == 1
+        assert out.stdout == ""
+        assert out.stderr.starts_with("error: nope: ")
+    }
+}
+
+test "end to end default report on Blood fixture" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        write_fixture()?
+        let paths: Vec<str> = ["src"]
+        let out = run_options(options_for(true, 0.0, false, [], paths))
+        assert out.code == 0
+        assert out.stderr == ""
+        let want = "CRAP     Complexity   Coverage   Function                                 Location\n6.0      2            0.0%       branch                                   src/a.blood:5\n6.0      2            0.0%       ops                                      src/b.blood:3\n2.0      1            0.0%       simple                                   src/a.blood:3\n\nAverage CRAP: 4.7 | Functions: 3 | Above 30: 0\n"
+        assert out.stdout == want
+        assert !out.stdout.contains("ignored by bcrap")
+    }
+}
+
+test "end to end max threshold filters rows, fails, and exits 1" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        write_fixture()?
+        let paths: Vec<str> = ["src"]
+        let out = run_options(options_for(true, 5.0, false, [], paths))
+        assert out.code == 1
+        assert out.stderr == "\nFAIL: 2 function(s) exceed max CRAP score 5\n"
+        let want = "       CRAP     Complexity   Coverage   Function                                 Location\nFAIL   6.0      2            0.0%       branch                                   src/a.blood:5\nFAIL   6.0      2            0.0%       ops                                      src/b.blood:3\n\nAverage CRAP: 4.7 | Functions: 3 | Above 5: 2\n"
+        assert out.stdout == want
+    }
+}
+
+test "end to end exclude drops matching files" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        write_fixture()?
+        let paths: Vec<str> = ["src"]
+        let excl: Vec<str> = ["b.blood"]
+        let out = run_options(options_for(true, 0.0, false, excl, paths))
+        assert out.code == 0
+        let want = "CRAP     Complexity   Coverage   Function                                 Location\n6.0      2            0.0%       branch                                   src/a.blood:5\n2.0      1            0.0%       simple                                   src/a.blood:3\n\nAverage CRAP: 4.0 | Functions: 2 | Above 30: 0\n"
+        assert out.stdout == want
+    }
+}
+
+test "end to end json report" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        write_fixture()?
+        let paths: Vec<str> = ["src"]
+        let out = run_options(options_for(true, 0.0, true, [], paths))
+        assert out.code == 0
+        assert out.stderr == ""
+        assert out.stdout.starts_with("{\n  \"results\": [\n")
+        assert out.stdout.contains("\"function\": \"branch\"")
+        assert out.stdout.contains("\"function\": \"ops\"")
+        assert out.stdout.contains("\"coverage\": 0")
+        assert out.stdout.contains("\"crap\": 6")
+        assert out.stdout.contains("\"average_crap\": 4.666666666666667")
+        assert out.stdout.contains("\"total_functions\": 3")
+        assert out.stdout.contains("\"above_threshold\": 0")
+        assert out.stdout.contains("\"threshold\": 30")
+        assert !out.stdout.contains("ignored by bcrap")
+        assert out.stdout.ends_with("\n}")
+    }
+}
+
+test "skipped dir name as explicit root is skipped" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("testdata")?
+        std.sys.write_text("testdata/a.blood", "namespace t\n\nfn f() {}\n")?
+        let paths: Vec<str> = ["testdata"]
+        let out = run_options(options_for(true, 0.0, false, [], paths))
+        assert out.code == 0
+        assert out.stdout == "No CRAP found.\n"
+        assert out.stderr == ""
+    }
+}
+
+test "explicit .blood file root is analyzed" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        write_fixture()?
+        let paths: Vec<str> = ["src/a.blood"]
+        let out = run_options(options_for(true, 0.0, false, [], paths))
+        assert out.code == 0
+        assert out.stdout.contains("branch")
+        assert out.stdout.contains("simple")
+        assert !out.stdout.contains("ops")
+        assert out.stdout.ends_with("Average CRAP: 4.0 | Functions: 2 | Above 30: 0\n")
+    }
+}
+
+test "explicit non-.blood file root is ignored" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.write_text("notes.txt", "fn fake() {}\n")?
+        let paths: Vec<str> = ["notes.txt"]
+        let out = run_options(options_for(true, 0.0, false, [], paths))
+        assert out.code == 0
+        assert out.stdout == "No CRAP found.\n"
+    }
+}

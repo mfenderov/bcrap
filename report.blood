@@ -1,0 +1,428 @@
+namespace bcrap
+
+pub struct Summary {
+    pub avg: f64
+    pub total: u64
+    pub exceeding: u64
+}
+
+/// avg = sum(crap)/len; exceeding = count(crap > max). Empty -> (0.0, 0, 0).
+pub fn summarize(results: [FuncResult], max: f64) -> Summary {
+    let total = results.len()
+    if total == 0 {
+        return Summary { avg: 0.0, total: 0, exceeding: 0 }
+    }
+    let sum: f64 = 0.0
+    let exceeding: u64 = 0
+    for r in results {
+        sum += r.crap
+        if r.crap > max {
+            exceeding += 1
+        }
+    }
+    Summary { avg: sum / total.to_f64(), total: total, exceeding: exceeding }
+}
+
+/// Count of results with crap > max.
+pub fn count_exceeding(results: [FuncResult], max: f64) -> u64 {
+    let count: u64 = 0
+    for r in results {
+        if r.crap > max {
+            count += 1
+        }
+    }
+    count
+}
+
+/// max if max > 0 else 30.0.
+pub fn effective_max(max: f64) -> f64 {
+    if max > 0.0 {
+        max
+    } else {
+        30.0
+    }
+}
+
+/// Left-align `s` in `width` runes, padded with spaces.
+pub fn pad_right(s: str, width: u64) -> str {
+    let n = report_text_width(s)
+    if n >= width {
+        return s.clone()
+    }
+    let out = s.clone()
+    let i = n
+    while i < width {
+        out.push(" ")
+        i += 1
+    }
+    out
+}
+
+/// Rune count for alignment: every valid UTF-8 sequence is one rune and each
+/// stray invalid byte is one rune too.
+priv fn report_text_width(s: str) -> u64 {
+    let n = s.len()
+    let count: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        i += report_rune_width(s, i)
+        count += 1
+    }
+    count
+}
+
+priv fn report_rune_width(s: str, i: u64) -> u64 {
+    let n = s.len()
+    let b0 = s.byte(i)
+    if b0 < 0x80 {
+        return 1
+    }
+    if b0 < 0xC2 || b0 > 0xF4 {
+        return 1
+    }
+    if b0 < 0xE0 {
+        if i + 1 < n && report_cont(s.byte(i + 1)) {
+            return 2
+        }
+        return 1
+    }
+    if b0 < 0xF0 {
+        if i + 2 < n && report_cont(s.byte(i + 1)) && report_cont(s.byte(i + 2)) {
+            let b1 = s.byte(i + 1)
+            if (b0 == 0xE0 && b1 < 0xA0) || (b0 == 0xED && b1 >= 0xA0) {
+                return 1
+            }
+            return 3
+        }
+        return 1
+    }
+    if i + 3 < n && report_cont(s.byte(i + 1)) && report_cont(s.byte(i + 2)) && report_cont(s.byte(i + 3)) {
+        let b1 = s.byte(i + 1)
+        if (b0 == 0xF0 && b1 < 0x90) || (b0 == 0xF4 && b1 >= 0x90) {
+            return 1
+        }
+        return 4
+    }
+    1
+}
+
+priv fn report_cont(b: u8) -> bool {
+    b >= 0x80 && b < 0xC0
+}
+
+/// Fixed-point text with exactly `decimals` digits, round half to even.
+pub fn fixed(x: f64, decimals: u8) -> str {
+    let out: str = ""
+    std.text.push_f64_ties_even(mut out, x, decimals)
+    out
+}
+
+priv fn report_format_header(max: f64) -> str {
+    let out: str = ""
+    if max > 0.0 {
+        out.push(pad_right("", 6))
+        out.push(" ")
+    }
+    out.push(pad_right("CRAP", 8))
+    out.push(" ")
+    out.push(pad_right("Complexity", 12))
+    out.push(" ")
+    out.push(pad_right("Coverage", 10))
+    out.push(" ")
+    out.push(pad_right("Function", 40))
+    out.push(" ")
+    out.push("Location\n")
+    out
+}
+
+priv fn report_format_row(r: FuncResult, max: f64, verbose: bool) -> str {
+    let out: str = ""
+    if max > 0.0 {
+        let status = if r.crap > max { "FAIL" } else { "ok" }
+        if !verbose && status == "ok" {
+            return ""
+        }
+        out.push(pad_right(status, 6))
+        out.push(" ")
+    }
+    out.push(pad_right(fixed(r.crap, 1), 8))
+    out.push(" ")
+    out.push(pad_right(std.text.show(r.complexity), 12))
+    out.push(" ")
+    let cov = fixed(r.coverage, 1)
+    cov.push("%")
+    out.push(pad_right(cov, 10))
+    out.push(" ")
+    out.push(pad_right(r.func_name, 40))
+    out.push(" ")
+    out.push(r.file)
+    out.push(":")
+    out.push(std.text.show(r.line))
+    out.push("\n")
+    out
+}
+
+/// Table report: rows (+ header if any row), or "" when no row prints.
+pub fn format_table(results: [FuncResult], max: f64, verbose: bool) -> str {
+    if results.len() == 0 {
+        return ""
+    }
+    let rows: str = ""
+    for r in results {
+        let row = report_format_row(r, max, verbose)
+        if row.len() > 0 {
+            rows.push(row)
+        }
+    }
+    if rows.len() == 0 {
+        return ""
+    }
+    let out = report_format_header(max)
+    out.push(rows)
+    out
+}
+
+priv fn report_json_escape(b: u8) -> str {
+    if b == '"' {
+        return "\\\""
+    }
+    if b == '\\' {
+        return "\\\\"
+    }
+    if b == '\n' {
+        return "\\n"
+    }
+    if b == '\r' {
+        return "\\r"
+    }
+    if b == '\t' {
+        return "\\t"
+    }
+    if b == '<' {
+        return "\\u003c"
+    }
+    if b == '>' {
+        return "\\u003e"
+    }
+    if b == '&' {
+        return "\\u0026"
+    }
+    if b < 0x20 {
+        let out: str = "\\u00"
+        std.text.push_hex_u64(mut out, b.to_u64(), 2)
+        return out
+    }
+    ""
+}
+
+priv fn report_json_string(s: str) -> str {
+    let out: str = "\""
+    let start: u64 = 0
+    let i: u64 = 0
+    let n = s.len()
+    while i < n {
+        let b = s.byte(i)
+        let esc = report_json_escape(b)
+        if esc.len() > 0 {
+            if i > start {
+                out.push(s[start..i])
+            }
+            out.push(esc)
+            start = i + 1
+        }
+        i += 1
+    }
+    if start < n {
+        out.push(s[start..n])
+    }
+    out.push("\"")
+    out
+}
+
+/// JSON float64 text: the shortest round-trip digits, in fixed notation for
+/// 1e-6 <= |x| < 1e21 and as `e±NN` outside that range. `show` gives the same
+/// digits in scientific form earlier and with a `.0` on whole numbers; this
+/// rewrites those cases.
+priv fn report_json_f64(x: f64) -> str {
+    let s = std.text.show(x)
+    let epos = std.text.find_byte_in(s, 0, s.len(), 'e')
+    if epos >= s.len() {
+        if s.ends_with(".0") {
+            let end = s.len() - 2
+            return s[0..end].clone()
+        }
+        return s
+    }
+    let neg = s.starts_with("-")
+    let mant_start: u64 = if neg { 1 } else { 0 }
+    let mant = s[mant_start..epos].clone()
+    let exp = report_parse_exp(s, epos + 1)
+    let digits = mant.replace(".", "")
+    if exp < -6 || exp >= 21 {
+        let out: str = ""
+        if neg {
+            out.push("-")
+        }
+        out.push(mant)
+        out.push("e")
+        if exp < 0 {
+            out.push("-")
+        } else {
+            out.push("+")
+        }
+        let abs_exp = if exp < 0 { -exp } else { exp }
+        std.text.push_i64(mut out, abs_exp)
+        return out
+    }
+    let out: str = ""
+    if neg {
+        out.push("-")
+    }
+    if exp >= 0 {
+        let int_digits = (exp + 1).to_u64()
+        if int_digits >= digits.len() {
+            out.push(digits)
+            let pad = int_digits - digits.len()
+            let i: u64 = 0
+            while i < pad {
+                out.push("0")
+                i += 1
+            }
+        } else {
+            out.push(digits[0..int_digits])
+            out.push(".")
+            out.push(digits[int_digits..])
+        }
+        return out
+    }
+    out.push("0.")
+    let zeros = (-exp - 1).to_u64()
+    let i: u64 = 0
+    while i < zeros {
+        out.push("0")
+        i += 1
+    }
+    out.push(digits)
+    out
+}
+
+priv fn report_parse_exp(s: str, from: u64) -> i64 {
+    let neg = false
+    let i = from
+    if i < s.len() && s.byte(i) == '-' {
+        neg = true
+        i += 1
+    } else if i < s.len() && s.byte(i) == '+' {
+        i += 1
+    }
+    let v: i64 = 0
+    while i < s.len() {
+        let d = s.byte(i)
+        if d >= '0' && d <= '9' {
+            v = v * 10 + (d - '0').to_i64()
+        }
+        i += 1
+    }
+    if neg {
+        -v
+    } else {
+        v
+    }
+}
+
+priv fn report_json_result(r: FuncResult, max: f64) -> str {
+    let fails = max > 0.0 && r.crap > max
+    let out: str = "    {\n"
+    out.push("      \"function\": ")
+    out.push(report_json_string(r.func_name))
+    out.push(",\n      \"file\": ")
+    out.push(report_json_string(r.file))
+    out.push(",\n      \"line\": ")
+    std.text.push_u64(mut out, r.line)
+    out.push(",\n      \"complexity\": ")
+    std.text.push_u64(mut out, r.complexity)
+    out.push(",\n      \"coverage\": ")
+    out.push(report_json_f64(r.coverage))
+    out.push(",\n      \"crap\": ")
+    out.push(report_json_f64(r.crap))
+    out.push(",\n      \"fails\": ")
+    if fails {
+        out.push("true")
+    } else {
+        out.push("false")
+    }
+    out.push("\n    }")
+    out
+}
+
+/// JSON report: two-space indent, no trailing newline.
+pub fn format_json(results: [FuncResult], max: f64) -> str {
+    let threshold = effective_max(max)
+    let summary = summarize(results, threshold)
+    let out: str = "{\n"
+    if results.len() == 0 {
+        out.push("  \"results\": [],\n")
+    } else {
+        out.push("  \"results\": [\n")
+        let first = true
+        for r in results {
+            if !first {
+                out.push(",\n")
+            }
+            first = false
+            out.push(report_json_result(r, max))
+        }
+        out.push("\n  ],\n")
+    }
+    out.push("  \"summary\": {\n")
+    out.push("    \"average_crap\": ")
+    out.push(report_json_f64(summary.avg))
+    out.push(",\n    \"total_functions\": ")
+    std.text.push_u64(mut out, summary.total)
+    out.push(",\n    \"above_threshold\": ")
+    std.text.push_u64(mut out, summary.exceeding)
+    out.push(",\n    \"threshold\": ")
+    out.push(report_json_f64(threshold))
+    out.push("\n  }\n}")
+    out
+}
+
+/// Full report: JSON, "No CRAP found.", or table + summary line.
+pub fn format_report(results: [FuncResult], max: f64, verbose: bool, json: bool) -> str {
+    if json {
+        return format_json(results, max)
+    }
+    if results.len() == 0 {
+        return "No CRAP found.\n"
+    }
+    let out = format_table(results, max, verbose)
+    let threshold = effective_max(max)
+    let s = summarize(results, threshold)
+    out.push("\nAverage CRAP: ")
+    out.push(fixed(s.avg, 1))
+    out.push(" | Functions: ")
+    std.text.push_u64(mut out, s.total)
+    out.push(" | Above ")
+    out.push(fixed(threshold, 0))
+    out.push(": ")
+    std.text.push_u64(mut out, s.exceeding)
+    out.push("\n")
+    out
+}
+
+/// FAIL message for functions above `max`.
+pub fn format_fail(results: [FuncResult], max: f64) -> str {
+    if max <= 0.0 {
+        return ""
+    }
+    let n = count_exceeding(results, max)
+    if n == 0 {
+        return ""
+    }
+    let out: str = "\nFAIL: "
+    std.text.push_u64(mut out, n)
+    out.push(" function(s) exceed max CRAP score ")
+    out.push(fixed(max, 0))
+    out.push("\n")
+    out
+}

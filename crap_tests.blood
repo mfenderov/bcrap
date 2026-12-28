@@ -1,0 +1,173 @@
+namespace bcrap
+
+priv fn near(actual: f64, expected: f64) -> bool {
+    let tol: f64 = 0.01
+    actual >= expected - tol && actual <= expected + tol
+}
+
+priv fn result(func_name: str, file: str, line: u64, crap: f64) -> bcrap.FuncResult {
+    bcrap.FuncResult {
+        func_name: func_name.clone(),
+        file: file.clone(),
+        line,
+        complexity: 1,
+        coverage: 100.0,
+        crap,
+    }
+}
+
+test "crap_score matches CRAP formula table" {
+    assert near(bcrap.crap_score(1, 100.0), 1.0)
+    assert near(bcrap.crap_score(1, 0.0), 2.0)
+    assert near(bcrap.crap_score(10, 100.0), 10.0)
+    assert near(bcrap.crap_score(10, 0.0), 110.0)
+    assert near(bcrap.crap_score(5, 50.0), 8.125)
+    assert near(bcrap.crap_score(15, 40.0), 63.6)
+    assert near(bcrap.crap_score(0, 0.0), 0.0)
+}
+
+priv fn stat(symbol: str, func_name: str, file: str, line: u64, complexity: u64) -> bcrap.FnStat {
+    bcrap.FnStat {
+        symbol: symbol.clone(),
+        func_name: func_name.clone(),
+        file: file.clone(),
+        start_line: line,
+        end_line: line + 1,
+        complexity: complexity,
+    }
+}
+
+priv fn reach(symbol: str, reached: bool) -> bcrap.ReachStat {
+    bcrap.ReachStat { symbol: symbol.clone(), reached: reached }
+}
+
+test "join_results marks reached functions at 100% coverage" {
+    let stats: Vec<bcrap.FnStat> = []
+    stats.push(stat("demo.a", "a", "a.blood", 3, 3))
+    stats.push(stat("demo.b", "b", "a.blood", 10, 2))
+    stats.push(stat("demo.c", "c", "a.blood", 20, 1))
+    let reaches: Vec<bcrap.ReachStat> = []
+    reaches.push(reach("demo.a", true))
+    reaches.push(reach("demo.b", false))
+    let results = bcrap.join_results(stats, reaches)
+    assert results.len() == 3
+    assert results[0].func_name == "a"
+    assert results[0].line == 3
+    assert results[0].complexity == 3
+    assert results[0].coverage == 100.0
+    assert results[0].crap == 3.0
+    assert results[1].coverage == 0.0
+    assert results[1].crap == 6.0
+    assert results[2].coverage == 0.0
+    assert results[2].crap == 2.0
+}
+
+test "join_results treats empty symbols as unreached even if reach says true" {
+    let stats: Vec<bcrap.FnStat> = []
+    stats.push(stat("", "Layer.op", "a.blood", 5, 4))
+    let reaches: Vec<bcrap.ReachStat> = [reach("", true)]
+    let results = bcrap.join_results(stats, reaches)
+    assert results[0].coverage == 0.0
+    assert results[0].crap == 20.0
+}
+
+test "join_results shares one symbol across impl ops" {
+    let stats: Vec<bcrap.FnStat> = []
+    stats.push(stat("demo.Show_for_T", "Show_for_T.show", "a.blood", 2, 2))
+    stats.push(stat("demo.Show_for_T", "Show_for_T.fmt", "a.blood", 9, 5))
+    let reaches: Vec<bcrap.ReachStat> = [reach("demo.Show_for_T", true)]
+    let results = bcrap.join_results(stats, reaches)
+    assert results.len() == 2
+    assert results[0].coverage == 100.0 && results[0].crap == 2.0
+    assert results[1].coverage == 100.0 && results[1].crap == 5.0
+}
+
+test "join_results handles empty inputs" {
+    let no_stats: Vec<bcrap.FnStat> = []
+    let no_reach: Vec<bcrap.ReachStat> = []
+    assert bcrap.join_results(no_stats, no_reach).len() == 0
+}
+
+test "filter_excluded removes test and mock files preserving order" {
+    let results: Vec<bcrap.FuncResult> = [
+        result("Handle", "agent.blood", 10, 50.0),
+        result("TestHandle", "agent_tests.blood", 20, 40.0),
+        result("MockChat", "client_mock.blood", 30, 10.0),
+        result("Chat", "client.blood", 40, 5.0),
+    ]
+    let exclude: Vec<str> = ["*_tests.blood", "*_mock.blood"]
+    let kept = bcrap.filter_excluded(results, exclude)
+    assert kept.len() == 2
+    assert kept[0].func_name == "Handle" && kept[0].file == "agent.blood" && kept[0].crap == 50.0
+    assert kept[1].func_name == "Chat" && kept[1].file == "client.blood" && kept[1].crap == 5.0
+}
+
+test "filter_excluded matches globs against full path and base name" {
+    let results: Vec<bcrap.FuncResult> = [
+        result("Types", "generated/types.blood", 1, 1.0),
+        result("Handler", "pkg/handler.blood", 2, 1.0),
+        result("SubTest", "pkg/sub/agent_tests.blood", 3, 1.0),
+    ]
+    let exclude: Vec<str> = ["generated/*", "*_tests.blood"]
+    let kept = bcrap.filter_excluded(results, exclude)
+    assert kept.len() == 1
+    assert kept[0].func_name == "Handler" && kept[0].file == "pkg/handler.blood"
+}
+
+test "filter_excluded with empty patterns keeps everything" {
+    let results: Vec<bcrap.FuncResult> = [
+        result("A", "a.blood", 1, 1.0),
+        result("B", "pkg/b_tests.blood", 2, 1.0),
+    ]
+    let exclude: Vec<str> = []
+    let kept = bcrap.filter_excluded(results, exclude)
+    assert kept.len() == 2
+    assert kept[0].func_name == "A" && kept[1].func_name == "B"
+    let empty: Vec<bcrap.FuncResult> = []
+    assert bcrap.filter_excluded(empty, exclude).len() == 0
+}
+
+test "filter_excluded keeps files for malformed glob patterns" {
+    let results: Vec<bcrap.FuncResult> = [
+        result("A", "a.blood", 1, 1.0),
+        result("B", "pkg/b.blood", 2, 1.0),
+    ]
+    let exclude: Vec<str> = ["["]
+    let kept = bcrap.filter_excluded(results, exclude)
+    assert kept.len() == 2
+    assert kept[0].func_name == "A" && kept[1].func_name == "B"
+}
+
+test "sort_results orders by crap descending then file line name ascending" {
+    let results: Vec<bcrap.FuncResult> = [
+        result("F", "b.blood", 1, 10.0),
+        result("G", "z.blood", 9, 30.0),
+        result("H", "a.blood", 5, 10.0),
+        result("Z", "a.blood", 2, 10.0),
+        result("A", "a.blood", 2, 10.0),
+        result("Q", "m.blood", 100, 50.0),
+    ]
+    bcrap.sort_results(mut results)
+    assert results.len() == 6
+    assert results[0].func_name == "Q" && results[0].crap == 50.0
+    assert results[1].func_name == "G" && results[1].crap == 30.0
+    assert results[2].func_name == "A" && results[2].file == "a.blood" && results[2].line == 2
+    assert results[3].func_name == "Z" && results[3].file == "a.blood" && results[3].line == 2
+    assert results[4].func_name == "H" && results[4].file == "a.blood" && results[4].line == 5
+    assert results[5].func_name == "F" && results[5].file == "b.blood" && results[5].line == 1
+    let i: u64 = 0
+    while i + 1 < results.len() {
+        assert results[i].crap >= results[i + 1].crap
+        i += 1
+    }
+}
+
+test "sort_results handles empty and single element lists" {
+    let empty: Vec<bcrap.FuncResult> = []
+    bcrap.sort_results(mut empty)
+    assert empty.len() == 0
+    let one: Vec<bcrap.FuncResult> = [result("Solo", "solo.blood", 1, 7.5)]
+    bcrap.sort_results(mut one)
+    assert one.len() == 1
+    assert one[0].func_name == "Solo" && one[0].crap == 7.5
+}

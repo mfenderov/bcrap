@@ -1,0 +1,301 @@
+priv fn bf_test_rows(src: str, file: str) -> str {
+    let stats = bcrap.analyze(src, file)
+    let parts: Vec<str> = []
+    for s in stats {
+        parts.push("${s.func_name}@${s.start_line}-${s.end_line}:${s.complexity}:${s.symbol}:${s.file}")
+    }
+    std.text.join(parts, "#")
+}
+
+test "namespace and free functions" {
+    let src = r#"namespace demo
+
+fn plain() {}
+pub fn with_if(x: u64) -> u64 { if x > 0 { 1 } else { 2 } }
+priv fn with_ops(a: bool, b: bool) -> bool { a && b || !a }
+"#
+    let expected = "plain@3-3:1:demo.plain:demo.blood#with_if@4-4:2:demo.with_if:demo.blood#with_ops@5-5:3:demo.with_ops:demo.blood"
+    assert bf_test_rows(src, "demo.blood") == expected
+}
+
+test "effect clauses and contracts" {
+    let src = r#"namespace clauses
+
+pub fn load(p: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { if p.len() == 0 { fail .Bad } else { p } }
+
+fn check(x: u64) -> u64 requires x > 0 && x < 9 ensures { r => r > 0 } { if x > 1 { 2 } else { 1 } }
+"#
+    let expected = "load@3-3:2:clauses.load:clauses.blood#check@5-5:2:clauses.check:clauses.blood"
+    assert bf_test_rows(src, "clauses.blood") == expected
+}
+
+test "dotted method names" {
+    let src = r#"namespace demo
+
+pub fn Line.total(l: Line) -> u64 { l.q * 3 }
+
+pub fn std.sys.Fs.read_text(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { "" }
+"#
+    let expected = "Line.total@3-3:1:demo.Line.total:methods.blood#std.sys.Fs.read_text@5-5:1:demo.std.sys.Fs.read_text:methods.blood"
+    assert bf_test_rows(src, "methods.blood") == expected
+}
+
+test "generic declarations" {
+    let src = r#"namespace gen
+
+fn pass<T: ?Discard>(move x: T) -> T { x }
+
+fn nested<T>(v: Vec<Vec<T>>) -> u64 { for x in v { if x.len() > 0 { return 1 } } 0 }
+"#
+    let expected = "pass@3-3:1:gen.pass:gen.blood#nested@5-5:3:gen.nested:gen.blood"
+    assert bf_test_rows(src, "gen.blood") == expected
+}
+
+test "impl blocks" {
+    let src = r#"namespace demo
+
+impl std.Show for Thing {
+	fn show(x: Self, mut s: str) {
+		match x {
+			.A => s.push("a"),
+			.B => s.push("b"),
+			_ => (),
+		}
+	}
+}
+
+impl Boxed {
+	fn get(b: Boxed) -> u64 { if b.ok { 1 } else { 0 } }
+}
+"#
+    let expected = "Show_for_Thing.show@4-10:4:demo.Show_for_Thing:impl.blood#Boxed.get@14-14:2:demo.Boxed:impl.blood"
+    assert bf_test_rows(src, "impl.blood") == expected
+}
+
+test "layers services and traits" {
+    let src = r#"namespace demo
+
+layer Users.Live: Users {
+	fn get(id: i64) -> User {
+		if id > 0 { User { id } } else { User { id: 0 } }
+	}
+}
+
+service S {
+	fn op() -> u64;
+	fn op2() -> u64;
+}
+
+trait T {
+	fn a() -> u64;
+	fn b() -> u64 {
+		if true { 1 } else { 0 }
+	}
+}
+"#
+    let expected = "Users.Live.get@4-6:2::layers.blood#b@16-18:2::layers.blood"
+    assert bf_test_rows(src, "layers.blood") == expected
+}
+
+test "match arms and catch blocks" {
+    let src = r#"namespace flow
+
+fn classify(x: u64) -> u64 {
+	match x {
+		.A if x > 10 => 1,
+		.B => 2,
+		.C => 3,
+		_ => 4,
+	}
+}
+
+fn fallback(r: Result<u64, Err>) -> u64 { try { r? } catch { Err.Bad => 0, Err.Other => 1 } }
+"#
+    let expected = "classify@3-10:6:flow.classify:flow.blood#fallback@12-12:3:flow.fallback:flow.blood"
+    assert bf_test_rows(src, "flow.blood") == expected
+}
+
+test "closures and call arguments" {
+    let src = r#"namespace fnargs
+
+fn apply(xs: Vec<u64>) -> u64 { xs.filter { x => x > 0 }.len() }
+
+fn pick(xs: Vec<u64>) -> u64 { match xs.find { x => x > 0 } { .Some(v) => v, .None => 0 } }
+"#
+    let expected = "apply@3-3:1:fnargs.apply:fnargs.blood#pick@5-5:3:fnargs.pick:fnargs.blood"
+    assert bf_test_rows(src, "fnargs.blood") == expected
+}
+
+test "strings comments chars and interpolation do not leak tokens" {
+    let src = r##"namespace text
+
+fn messy() {
+	// if && {
+	let s = "if for && case {"
+	let t = "hey ${"nested }"}"
+	let u = r"if && {"
+	let v = r#"if }"#
+	let c = '}'
+	let d = '\''
+	let e = """
+if && {
+"""
+	let f = "${if true { "a" } else { "b" }}"
+}
+
+fn after() {}
+"##
+    let expected = "messy@3-15:1:text.messy:text.blood#after@17-17:1:text.after:text.blood"
+    assert bf_test_rows(src, "text.blood") == expected
+}
+
+test "coalesce and loops" {
+    let src = r#"namespace ops
+
+fn loops(o: Option<u64>) -> u64 {
+	let v = o ?? 7
+	loop (i: u64 = 0) {
+		if i == v { break i }
+		continue(i + 1)
+	}
+	while false { }
+	for i in 0..3 { }
+	v
+}
+"#
+    let expected = "loops@3-12:6:ops.loops:ops.blood"
+    assert bf_test_rows(src, "ops.blood") == expected
+}
+
+test "test blocks are skipped" {
+    let src = r#"namespace tests
+
+test "if && match { }" {
+	let x: u64 = 1
+	if x == 1 { assert x == 1 }
+}
+
+test "seeded" (seed: u64) {
+	for i in 0..3 { }
+}
+
+fn after_tests() {
+	if true { 1 } else { 0 }
+}
+"#
+    let expected = "after_tests@12-14:2:tests.after_tests:tests.blood"
+    assert bf_test_rows(src, "tests.blood") == expected
+}
+
+test "structs enums attributes and multiple namespaces" {
+    let src = r#"namespace a
+
+@derive(Copy)
+struct S { x: u64, cb: fn(u64) -> u64 }
+
+@tag
+@derive(Copy, Eq)
+enum E { A, B { v: u64 } }
+
+fn f() {}
+
+namespace b.c
+
+@derive(Copy)
+struct T {}
+
+fn g() {
+	if true { 1 } else { 0 }
+}
+"#
+    let expected = "f@10-10:1:a.f:attr.blood#g@17-19:2:b.c.g:attr.blood"
+    assert bf_test_rows(src, "attr.blood") == expected
+}
+
+test "empty source" {
+    assert bcrap.analyze("", "empty.blood").len() == 0
+    assert bcrap.analyze("namespace empty\n", "empty.blood").len() == 0
+}
+
+test "generic impls and modified blocks" {
+    let src = r#"namespace extra
+
+type Callback = fn(u64) -> u64
+
+impl<T: ?Discard> Boxed<T> {
+	fn map<U>(b: Boxed<T>, f: fn(T) -> U) -> Boxed<U> {
+		if true { Boxed<T> { v: b.v } } else { Boxed<T> { v: b.v } }
+	}
+}
+
+impl<T> std.Show for Boxed<T> {
+	fn show(x: Boxed<T>, mut s: str) {
+		if true { s.push("x") } else { () }
+	}
+}
+
+pub trait Tr {
+	fn op() -> u64;
+	fn def() -> u64 { if true { 1 } else { 0 } }
+}
+
+pub extern service Ext {
+	fn call() -> u64;
+}
+
+pub layer Extra.Live: Extra {
+	fn run() -> u64 { if true { 1 } else { 0 } }
+}
+"#
+    let expected = "Boxed.map@6-8:2:extra.Boxed:extra.blood#Show_for_Boxed.show@12-14:2:extra.Show_for_Boxed:extra.blood#def@19-19:2::extra.blood#Extra.Live.run@27-27:2::extra.blood"
+    assert bf_test_rows(src, "extra.blood") == expected
+}
+
+test "nested matches and pattern braces" {
+    let src = r#"namespace adv
+
+fn nested(x: u64, y: u64, xs: Vec<u64>) -> u64 {
+	match x {
+		.A | .B => 1,
+		.C if y > 0 => match y {
+			.Note { score } => score,
+			_ => 0,
+		},
+		_ => xs.filter { v => v > 0 }.len(),
+	}
+}
+
+fn pick2(xs: Vec<u64>) -> u64 { match xs.find({ v => v > 0 }) { .Some(v) => v, .None => 0 } }
+"#
+    let expected = "nested@3-12:7:adv.nested:adv.blood#pick2@14-14:3:adv.pick2:adv.blood"
+    assert bf_test_rows(src, "adv.blood") == expected
+}
+
+test "default namespace byte strings and attributes" {
+    let src = r#"@inline
+fn bytes() -> u64 {
+	let b = b"if && { \x00"
+	1
+}
+"#
+    assert bf_test_rows(src, "b.blood") == "bytes@2-5:1:bytes:b.blood"
+
+    let src2 = r#"namespace semi;
+@budget(max_heap_allocs: 0)
+fn x() {}
+"#
+    assert bf_test_rows(src2, "s.blood") == "x@3-3:1:semi.x:s.blood"
+}
+
+test "top-level bodyless and function type are skipped" {
+    let src = r#"namespace decls
+
+fn external();
+
+type Fn = fn(u64) -> u64
+
+fn real() {}
+"#
+    let expected = "real@7-7:1:decls.real:decls.blood"
+    assert bf_test_rows(src, "decls.blood") == expected
+}

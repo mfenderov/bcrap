@@ -1,0 +1,56 @@
+test "base_name returns the last path element" {
+    assert bcrap.base_name("") == "."
+    assert bcrap.base_name("a/b.blood") == "b.blood"
+    assert bcrap.base_name("b.blood") == "b.blood"
+    assert bcrap.base_name("a/b/") == "b"
+    assert bcrap.base_name("/") == "/"
+    assert bcrap.base_name("///") == "/"
+    assert bcrap.base_name("a/") == "a"
+}
+
+test "glob_match basics" {
+    assert bcrap.glob_match("*_tests.blood", "agent_tests.blood")
+    assert !bcrap.glob_match("*_tests.blood", "pkg/agent_tests.blood")
+    assert bcrap.glob_match("*_tests.blood", bcrap.base_name("pkg/agent_tests.blood"))
+    assert bcrap.glob_match("generated/*", "generated/types.blood")
+    assert !bcrap.glob_match("generated/*", "x/generated/types.blood")
+    assert bcrap.glob_match("*.blood", "main.blood")
+    assert !bcrap.glob_match("*.blood", "main.txt")
+    assert bcrap.glob_match("a?c.blood", "abc.blood")
+    assert !bcrap.glob_match("a?c.blood", "a/c.blood")
+    assert bcrap.glob_match("[a-c]x.blood", "bx.blood")
+    assert !bcrap.glob_match("[a-c]x.blood", "dx.blood")
+    assert bcrap.glob_match("[^a-c]x.blood", "dx.blood")
+    assert !bcrap.glob_match("[^a-c]x.blood", "bx.blood")
+    assert bcrap.glob_match("[a-c]*", "b_other.blood")
+    assert bcrap.glob_match("*", "abc")
+    assert !bcrap.glob_match("*", "a/b")
+    assert bcrap.glob_match("a\\*b", "a*b")
+    assert !bcrap.glob_match("a\\*b", "axb")
+    assert !bcrap.glob_match("[", "a")
+    assert !bcrap.glob_match("a[", "ab")
+    assert bcrap.glob_match("", "")
+    assert !bcrap.glob_match("", "a")
+    assert !bcrap.glob_match("a\\", "a")
+    assert bcrap.glob_match("a/*/c", "a/b/c")
+    assert !bcrap.glob_match("a/*/c", "a/b/d")
+    assert bcrap.glob_match("*/*.blood", "pkg/x.blood")
+}
+
+test "glob_match unicode runes and class validation" {
+    assert bcrap.glob_match("?.blood", "é.blood")
+    assert bcrap.glob_match("?b", "éb")
+    assert !bcrap.glob_match("??", "é")
+    assert bcrap.glob_match("[é]", "é")
+    assert bcrap.glob_match("[à-ê]", "é")
+    assert !bcrap.glob_match("[à-ê]", "z")
+    assert bcrap.glob_match("caf?.blood", "café.blood")
+    assert bcrap.glob_match("[✔-✘]", "✘")
+    assert !bcrap.glob_match("[a-]", "a")
+    assert !bcrap.glob_match("[-a]", "a")
+    assert !bcrap.glob_match("[]a]", "a")
+    assert !bcrap.glob_match("[^]]", "b")
+    assert bcrap.glob_match("[/]", "/")
+    assert bcrap.glob_match("a[/]b", "a/b")
+    assert !bcrap.glob_match("?", "/")
+}

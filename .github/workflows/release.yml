@@ -1,0 +1,109 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.asset }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # ubuntu-latest is Ubuntu 26.04 x64 (x86-64-v3 capable, Clang >= 16 installed below).
+          # Pin ubuntu-24.04 here if the Linux binary must run on older glibc distros.
+          - os: ubuntu-latest
+            asset: bcrap-linux-x86_64
+          # macos-15 is GitHub's arm64 macOS 15 image: macOS 15.8, Xcode Command Line Tools 16.4,
+          # and Clang 17 preinstalled, which meets Blood's macOS 15+ Apple Silicon requirement.
+          - os: macos-15
+            asset: bcrap-macos-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Clang and lld (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang lld
+          clang --version
+
+      - name: Install Blood
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -fsSL https://blood-lang.org/install.sh | sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          "$HOME/.blood/bin/blood" --version
+
+      - name: Check and test
+        run: |
+          set -euo pipefail
+          blood check
+          blood test
+
+      # `blood build` defaults to a release build.
+      - name: Build ${{ matrix.asset }}
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: |
+          set -euo pipefail
+          blood build bcrap.main -o "$ASSET"
+          test -x "$ASSET"
+
+      - name: Verify binary runs
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: |
+          set -euo pipefail
+          "./$ASSET" -version
+
+      - name: Upload ${{ matrix.asset }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      # gh release create needs a git checkout for --verify-tag and --generate-notes.
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Download binaries
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          for asset in bcrap-linux-x86_64 bcrap-macos-arm64; do
+            test -f "dist/$asset" || { echo "missing release asset: dist/$asset" >&2; exit 1; }
+          done
+          gh release create "$TAG" dist/bcrap-linux-x86_64 dist/bcrap-macos-arm64 \
+            --title "$TAG" --generate-notes --verify-tag
