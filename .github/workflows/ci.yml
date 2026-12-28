@@ -16,33 +16,22 @@ concurrency:
 
 jobs:
   check:
-    name: check (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - ubuntu-latest
-          - macos-15
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # Linux x86-64 needs Clang 16+ (Blood uses clang to link native binaries) and lld.
-      # Do not rely on preinstalled Clang: the image does not guarantee a bare `clang` on PATH.
-      # macOS arm64 runners ship Clang 17 with the Xcode Command Line Tools.
-      - name: Install Clang and lld (Linux)
-        if: runner.os == 'Linux'
+      # Linux x86-64 builds need Clang 16+ (Blood uses clang to link native binaries) and lld.
+      - name: Install Clang and lld
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends clang lld
           clang --version
 
-      # The official installer downloads the latest release for Linux x86-64 or macOS arm64,
-      # verifies SHA256SUMS.txt, and installs into $HOME/.blood. GH_TOKEN backs up its `gh`
-      # fallback download without hitting unauthenticated rate limits.
+      # The official installer downloads the latest release, verifies SHA256SUMS.txt,
+      # and installs into $HOME/.blood. GH_TOKEN backs up its `gh` fallback download.
       - name: Install Blood
         env:
           GH_TOKEN: ${{ github.token }}

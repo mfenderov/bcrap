@@ -122,8 +122,8 @@ blood check
 blood test
 ```
 
-CI runs `blood check`, `blood test`, and `blood build` on Linux x86-64 and macOS arm64.
-Pushing a `v*` tag publishes `bcrap-linux-x86_64` and `bcrap-macos-arm64` binaries.
+CI runs `blood check`, `blood test`, and `blood build` on Linux x86-64. Pushing a `v*` tag
+publishes `bcrap-linux-x86_64` and `bcrap-macos-arm64` binaries.
 
 ## Known limitations
 
