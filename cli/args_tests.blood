@@ -1,4 +1,4 @@
-priv fn args_error_of(args: [str]) -> str {
+priv fn error_of(args: [str]) -> str {
     try {
         let _ = bcrap.parse_args(args)?
         "no-error".clone()
@@ -7,8 +7,8 @@ priv fn args_error_of(args: [str]) -> str {
     }
 }
 
-priv fn args_expect_error(args: [str], expected: str) {
-    assert args_error_of(args) == expected
+priv fn expect_error(args: [str], expected: str) {
+    assert error_of(args) == expected
 }
 
 test "parse_args defaults" {
@@ -150,29 +150,29 @@ test "parse_args repeated flags last wins and exclude appends" {
 }
 
 test "parse_args rejects unknown flags" {
-    args_expect_error(["-c", "coverage.out"], "flag provided but not defined: -c")
-    args_expect_error(["-bogus"], "flag provided but not defined: -bogus")
-    args_expect_error(["--nope=1"], "flag provided but not defined: -nope")
+    expect_error(["-c", "coverage.out"], "flag provided but not defined: -c")
+    expect_error(["-bogus"], "flag provided but not defined: -bogus")
+    expect_error(["--nope=1"], "flag provided but not defined: -nope")
 }
 
 test "parse_args rejects missing values" {
-    args_expect_error(["-max"], "flag needs an argument: -max")
-    args_expect_error(["-exclude"], "flag needs an argument: -exclude")
+    expect_error(["-max"], "flag needs an argument: -max")
+    expect_error(["-exclude"], "flag needs an argument: -exclude")
 }
 
 test "parse_args rejects malformed flag syntax" {
-    args_expect_error(["---x"], "bad flag syntax: ---x")
-    args_expect_error(["-=1"], "bad flag syntax: -=1")
+    expect_error(["---x"], "bad flag syntax: ---x")
+    expect_error(["-=1"], "bad flag syntax: -=1")
 }
 
 test "parse_args rejects invalid values" {
-    args_expect_error(["-max", "abc"], "invalid value \"abc\" for flag -max: parse error")
-    args_expect_error(["-reach=maybe"], "invalid boolean value \"maybe\" for -reach: parse error")
+    expect_error(["-max", "abc"], "invalid value \"abc\" for flag -max: parse error")
+    expect_error(["-reach=maybe"], "invalid boolean value \"maybe\" for -reach: parse error")
 }
 
 test "parse_args help flags request help" {
-    args_expect_error(["-h"], "flag: help requested")
-    args_expect_error(["--help"], "flag: help requested")
+    expect_error(["-h"], "flag: help requested")
+    expect_error(["--help"], "flag: help requested")
     let args: Vec<str> = ["a", "-h"]
     let opts = bcrap.parse_args(args)?
     assert opts.paths.len() == 2
@@ -181,5 +181,5 @@ test "parse_args help flags request help" {
 
 test "parse_args rejects float overflow in -max" {
     let args: Vec<str> = ["-max", "1e309"]
-    args_expect_error(args, "invalid value \"1e309\" for flag -max: value out of range")
+    expect_error(args, "invalid value \"1e309\" for flag -max: value out of range")
 }

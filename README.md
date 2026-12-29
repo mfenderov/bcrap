@@ -42,7 +42,7 @@ blood build bcrap.main -o bcrap
 Or run from source:
 
 ```sh
-blood run -- --reach -version
+blood run -- --reach .
 ```
 
 ## Usage
@@ -55,13 +55,16 @@ bcrap --reach -json ./...
 bcrap --reach -exclude '*_tests.blood' ./...
 ```
 
+Running it on itself (`bcrap --reach -exclude '*_tests.blood' -max 40 .`):
+
 ```
        CRAP     Complexity   Coverage   Function                                 Location
-FAIL   42.0     6            0.0%       Run                                      src/main.blood:58
+FAIL   90.0     9            0.0%       main                                     main.blood:3
+FAIL   44.0     44           100.0%     scan_body                                scan/analyzer.blood:691
 
-Average CRAP: 22.0 | Functions: 2 | Above 12: 1
+Average CRAP: 8.6 | Functions: 91 | Above 40: 2
 
-FAIL: 1 function(s) exceed max CRAP score 12
+FAIL: 2 function(s) exceed max CRAP score 40
 ```
 
 | Flag | Meaning |
@@ -79,7 +82,8 @@ Exit codes: `0` success (also `-h` / `-help`), `1` threshold exceeded or analysi
 ## What counts
 
 **Functions.** Every `fn` with a body: free functions, `pub`/`priv`, `Type.method` companions,
-functions inside `impl` blocks, layers, traits and services. `test "..."` blocks are not scored.
+functions inside `impl` blocks, `layer` blocks, and trait defaults. Service declarations and
+trait signatures have no body and produce nothing. `test "..."` blocks are not scored.
 
 **Complexity.** Base 1 for every function, plus one for each:
 
@@ -103,16 +107,21 @@ Everything inside the body counts, including nested closures. Signature tokens (
 
 ## How it works
 
+One Blood package (`namespace bcrap`), grouped into plain subfolders. Under Blood's current
+folder rule a plain subfolder keeps the package namespace, so every file still declares
+`namespace bcrap` and there are no dotted child namespaces.
+
 | File | Role |
 | --- | --- |
+| `package.blood` | Package manifest (`bcrap`, entry `bcrap.main`) |
 | `main.blood` | Entry point: argv, stdout/stderr, exit code |
-| `args.blood` | Flag parser (`-reach`, `-max`, `-v`, `-json`, `-exclude`, `-version`, paths) |
-| `drive.blood` | Walk `.blood` files, analyze, query reach, join, report |
-| `bloodfunc.blood` | Blood lexer + function/complexity scanner |
-| `reach.blood` | Runs `blood test --list` and parses the `listed=N` footer |
-| `crap.blood` | CRAP formula, reach join, filtering, sorting |
-| `report.blood` | Table/JSON formatting, summaries, float formatting |
-| `paths.blood` | Base names and glob matching for `-exclude` |
+| `paths.blood` | Base names, glob matching, UTF-8 rune width |
+| `cli/args.blood` | Flag parser (`--reach`, `-max`, `-v`, `-json`, `-exclude`, `-version`, paths) |
+| `cli/run.blood` | Walk `.blood` files, analyze, query reach, join, report |
+| `scan/analyzer.blood` | Blood lexer + function/complexity scanner |
+| `reach/query.blood` | Runs `blood test --list` and parses the `listed=N` footer |
+| `score/crap.blood` | CRAP formula, reach join, filtering, sorting |
+| `report/format.blood` | Table/JSON formatting, summaries, float formatting |
 | `*_tests.blood` | Tests, one file beside each module |
 
 ## Development

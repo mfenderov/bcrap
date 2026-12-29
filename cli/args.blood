@@ -154,7 +154,7 @@ priv fn has_inf_letters(value: str) -> bool {
 priv fn bool_value(name: str, inline: Option<str>) -> bool fails { FlagError } {
     match inline {
         .None => true,
-        .Some(value) => match parse_go_bool(value) {
+        .Some(value) => match parse_bool_literal(value) {
             .Some(flag) => flag,
             .None => fail FlagError {
                 message: "invalid boolean value \"$value\" for -$name: parse error"
@@ -164,7 +164,7 @@ priv fn bool_value(name: str, inline: Option<str>) -> bool fails { FlagError } {
 }
 
 /// Accepted boolean literals.
-priv fn parse_go_bool(value: str) -> Option<bool> {
+priv fn parse_bool_literal(value: str) -> Option<bool> {
     if value == "1" || value == "t" || value == "T"
         || value == "true" || value == "TRUE" || value == "True" {
         return .Some(true)

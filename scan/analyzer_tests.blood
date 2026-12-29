@@ -1,4 +1,4 @@
-priv fn bf_test_rows(src: str, file: str) -> str {
+priv fn test_rows(src: str, file: str) -> str {
     let stats = bcrap.analyze(src, file)
     let parts: Vec<str> = []
     for s in stats {
@@ -15,7 +15,7 @@ pub fn with_if(x: u64) -> u64 { if x > 0 { 1 } else { 2 } }
 priv fn with_ops(a: bool, b: bool) -> bool { a && b || !a }
 "#
     let expected = "plain@3-3:1:demo.plain:demo.blood#with_if@4-4:2:demo.with_if:demo.blood#with_ops@5-5:3:demo.with_ops:demo.blood"
-    assert bf_test_rows(src, "demo.blood") == expected
+    assert test_rows(src, "demo.blood") == expected
 }
 
 test "effect clauses and contracts" {
@@ -26,7 +26,7 @@ pub fn load(p: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { if p
 fn check(x: u64) -> u64 requires x > 0 && x < 9 ensures { r => r > 0 } { if x > 1 { 2 } else { 1 } }
 "#
     let expected = "load@3-3:2:clauses.load:clauses.blood#check@5-5:2:clauses.check:clauses.blood"
-    assert bf_test_rows(src, "clauses.blood") == expected
+    assert test_rows(src, "clauses.blood") == expected
 }
 
 test "dotted method names" {
@@ -37,7 +37,7 @@ pub fn Line.total(l: Line) -> u64 { l.q * 3 }
 pub fn std.sys.Fs.read_text(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { "" }
 "#
     let expected = "Line.total@3-3:1:demo.Line.total:methods.blood#std.sys.Fs.read_text@5-5:1:demo.std.sys.Fs.read_text:methods.blood"
-    assert bf_test_rows(src, "methods.blood") == expected
+    assert test_rows(src, "methods.blood") == expected
 }
 
 test "generic declarations" {
@@ -48,7 +48,7 @@ fn pass<T: ?Discard>(move x: T) -> T { x }
 fn nested<T>(v: Vec<Vec<T>>) -> u64 { for x in v { if x.len() > 0 { return 1 } } 0 }
 "#
     let expected = "pass@3-3:1:gen.pass:gen.blood#nested@5-5:3:gen.nested:gen.blood"
-    assert bf_test_rows(src, "gen.blood") == expected
+    assert test_rows(src, "gen.blood") == expected
 }
 
 test "impl blocks" {
@@ -69,7 +69,7 @@ impl Boxed {
 }
 "#
     let expected = "Show_for_Thing.show@4-10:4:demo.Show_for_Thing:impl.blood#Boxed.get@14-14:2:demo.Boxed:impl.blood"
-    assert bf_test_rows(src, "impl.blood") == expected
+    assert test_rows(src, "impl.blood") == expected
 }
 
 test "layers services and traits" {
@@ -94,7 +94,7 @@ trait T {
 }
 "#
     let expected = "Users.Live.get@4-6:2::layers.blood#b@16-18:2::layers.blood"
-    assert bf_test_rows(src, "layers.blood") == expected
+    assert test_rows(src, "layers.blood") == expected
 }
 
 test "match arms and catch blocks" {
@@ -112,7 +112,7 @@ fn classify(x: u64) -> u64 {
 fn fallback(r: Result<u64, Err>) -> u64 { try { r? } catch { Err.Bad => 0, Err.Other => 1 } }
 "#
     let expected = "classify@3-10:6:flow.classify:flow.blood#fallback@12-12:3:flow.fallback:flow.blood"
-    assert bf_test_rows(src, "flow.blood") == expected
+    assert test_rows(src, "flow.blood") == expected
 }
 
 test "closures and call arguments" {
@@ -123,7 +123,7 @@ fn apply(xs: Vec<u64>) -> u64 { xs.filter { x => x > 0 }.len() }
 fn pick(xs: Vec<u64>) -> u64 { match xs.find { x => x > 0 } { .Some(v) => v, .None => 0 } }
 "#
     let expected = "apply@3-3:1:fnargs.apply:fnargs.blood#pick@5-5:3:fnargs.pick:fnargs.blood"
-    assert bf_test_rows(src, "fnargs.blood") == expected
+    assert test_rows(src, "fnargs.blood") == expected
 }
 
 test "strings comments chars and interpolation do not leak tokens" {
@@ -146,7 +146,7 @@ if && {
 fn after() {}
 "##
     let expected = "messy@3-15:1:text.messy:text.blood#after@17-17:1:text.after:text.blood"
-    assert bf_test_rows(src, "text.blood") == expected
+    assert test_rows(src, "text.blood") == expected
 }
 
 test "coalesce and loops" {
@@ -164,7 +164,7 @@ fn loops(o: Option<u64>) -> u64 {
 }
 "#
     let expected = "loops@3-12:6:ops.loops:ops.blood"
-    assert bf_test_rows(src, "ops.blood") == expected
+    assert test_rows(src, "ops.blood") == expected
 }
 
 test "test blocks are skipped" {
@@ -184,7 +184,7 @@ fn after_tests() {
 }
 "#
     let expected = "after_tests@12-14:2:tests.after_tests:tests.blood"
-    assert bf_test_rows(src, "tests.blood") == expected
+    assert test_rows(src, "tests.blood") == expected
 }
 
 test "structs enums attributes and multiple namespaces" {
@@ -209,7 +209,7 @@ fn g() {
 }
 "#
     let expected = "f@10-10:1:a.f:attr.blood#g@17-19:2:b.c.g:attr.blood"
-    assert bf_test_rows(src, "attr.blood") == expected
+    assert test_rows(src, "attr.blood") == expected
 }
 
 test "empty source" {
@@ -248,7 +248,7 @@ pub layer Extra.Live: Extra {
 }
 "#
     let expected = "Boxed.map@6-8:2:extra.Boxed:extra.blood#Show_for_Boxed.show@12-14:2:extra.Show_for_Boxed:extra.blood#def@19-19:2::extra.blood#Extra.Live.run@27-27:2::extra.blood"
-    assert bf_test_rows(src, "extra.blood") == expected
+    assert test_rows(src, "extra.blood") == expected
 }
 
 test "nested matches and pattern braces" {
@@ -268,7 +268,7 @@ fn nested(x: u64, y: u64, xs: Vec<u64>) -> u64 {
 fn pick2(xs: Vec<u64>) -> u64 { match xs.find({ v => v > 0 }) { .Some(v) => v, .None => 0 } }
 "#
     let expected = "nested@3-12:7:adv.nested:adv.blood#pick2@14-14:3:adv.pick2:adv.blood"
-    assert bf_test_rows(src, "adv.blood") == expected
+    assert test_rows(src, "adv.blood") == expected
 }
 
 test "default namespace byte strings and attributes" {
@@ -278,13 +278,13 @@ fn bytes() -> u64 {
 	1
 }
 "#
-    assert bf_test_rows(src, "b.blood") == "bytes@2-5:1:bytes:b.blood"
+    assert test_rows(src, "b.blood") == "bytes@2-5:1:bytes:b.blood"
 
     let src2 = r#"namespace semi;
 @budget(max_heap_allocs: 0)
 fn x() {}
 "#
-    assert bf_test_rows(src2, "s.blood") == "x@3-3:1:semi.x:s.blood"
+    assert test_rows(src2, "s.blood") == "x@3-3:1:semi.x:s.blood"
 }
 
 test "top-level bodyless and function type are skipped" {
@@ -297,5 +297,5 @@ type Fn = fn(u64) -> u64
 fn real() {}
 "#
     let expected = "real@7-7:1:decls.real:decls.blood"
-    assert bf_test_rows(src, "decls.blood") == expected
+    assert test_rows(src, "decls.blood") == expected
 }
